@@ -114,6 +114,7 @@ class MainActivity : ComponentActivity() {
                     onEditTask = viewModel::updateTaskTitle,
                     onMoveTaskUp = viewModel::moveTaskUp,
                     onMoveTaskDown = viewModel::moveTaskDown,
+                    onReorderTasks = viewModel::reorderActiveTasks,
                     onDeleteTask = viewModel::deleteTask,
                     onTogglePinning = viewModel::setPinningEnabled,
                     onSignInWithGitHub = {

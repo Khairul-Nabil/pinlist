@@ -1,16 +1,28 @@
 package com.pinlist.app.ui
 
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +40,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -51,8 +64,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,7 +76,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +97,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.pinlist.app.BuildConfig
 import com.pinlist.app.R
 import com.pinlist.app.cloud.SyncState
@@ -91,6 +118,8 @@ import com.pinlist.app.ui.theme.TextPrimary
 import com.pinlist.app.ui.theme.TextSecondary
 import com.pinlist.app.update.UpdateInfo
 import com.pinlist.app.update.UpdateState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
@@ -101,6 +130,7 @@ fun PinListScreen(
     onEditTask: (Long, String) -> Unit,
     onMoveTaskUp: (Long) -> Unit,
     onMoveTaskDown: (Long) -> Unit,
+    onReorderTasks: (List<Long>) -> Unit,
     onDeleteTask: (Long) -> Unit,
     onTogglePinning: (Boolean) -> Unit,
     onSignInWithGitHub: () -> Unit,
@@ -116,11 +146,50 @@ fun PinListScreen(
     var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
     var isCompletedExpanded by rememberSaveable { mutableStateOf(false) }
 
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
+
+    var localActiveTasks by remember { mutableStateOf(uiState.activeTasks) }
+    var draggingTaskId by remember { mutableStateOf<Long?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var completingIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+
+    LaunchedEffect(uiState.activeTasks, draggingTaskId) {
+        if (draggingTaskId == null) {
+            localActiveTasks = uiState.activeTasks
+        }
+    }
+
     fun submitDraft() {
         val trimmed = draftTitle.trim()
         if (trimmed.isNotEmpty()) {
             onAddTask(trimmed)
             draftTitle = ""
+        }
+    }
+
+    fun triggerFluidToggle(task: TaskEntity) {
+        if (task.isCompleted) {
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            onToggleTask(task.id)
+            return
+        }
+        if (task.id in completingIds) return
+
+        val confirmConstant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            HapticFeedbackConstants.CONFIRM
+        } else {
+            HapticFeedbackConstants.CLOCK_TICK
+        }
+        view.performHapticFeedback(confirmConstant)
+        completingIds = completingIds + task.id
+
+        coroutineScope.launch {
+            delay(280L)
+            onToggleTask(task.id)
+            completingIds = completingIds - task.id
         }
     }
 
@@ -159,6 +228,7 @@ fun PinListScreen(
         )
 
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
@@ -206,27 +276,125 @@ fun PinListScreen(
                 )
             }
 
-            if (uiState.activeTasks.isEmpty() && uiState.completedTasks.isEmpty()) {
+            if (localActiveTasks.isEmpty() && uiState.completedTasks.isEmpty()) {
                 item(key = "empty_state") {
                     EmptyChecklistCard()
                 }
             }
 
-            if (uiState.activeTasks.isNotEmpty()) {
+            if (localActiveTasks.isNotEmpty()) {
                 item(key = "active_header") {
-                    SectionHeader(title = "ACTIVE (${uiState.activeTasks.size})")
+                    SectionHeader(title = "ACTIVE (${localActiveTasks.size})")
                 }
 
                 itemsIndexed(
-                    items = uiState.activeTasks,
+                    items = localActiveTasks,
                     key = { _, task -> "task_${task.id}" },
                 ) { index, task ->
+                    val isDragging = draggingTaskId == task.id
+                    val scale by animateFloatAsState(
+                        targetValue = if (isDragging) 1.03f else 1f,
+                        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                        label = "drag_scale",
+                    )
+                    val elevation by animateDpAsState(
+                        targetValue = if (isDragging) 12.dp else 0.dp,
+                        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                        label = "drag_elevation",
+                    )
+
+                    val dragModifier = Modifier
+                        .zIndex(if (isDragging) 10f else 0f)
+                        .graphicsLayer {
+                            translationY = if (isDragging) dragOffsetY else 0f
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .let { base ->
+                            if (isDragging) base
+                            else base.animateItem(
+                                placementSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                            )
+                        }
+                        .pointerInput(task.id) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    draggingTaskId = task.id
+                                    dragOffsetY = 0f
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragOffsetY += dragAmount.y
+
+                                    val visibleItems = listState.layoutInfo.visibleItemsInfo
+                                    val draggedItem = visibleItems.firstOrNull {
+                                        it.key == "task_${task.id}"
+                                    } ?: return@detectDragGesturesAfterLongPress
+
+                                    val draggedCenterY = draggedItem.offset + dragOffsetY + draggedItem.size / 2f
+                                    val targetItem = visibleItems.firstOrNull { item ->
+                                        val keyStr = item.key as? String ?: return@firstOrNull false
+                                        keyStr.startsWith("task_") &&
+                                            keyStr != draggedItem.key &&
+                                            draggedCenterY in item.offset.toFloat()..(item.offset + item.size).toFloat()
+                                    }
+
+                                    if (targetItem != null) {
+                                        val targetId = (targetItem.key as String)
+                                            .removePrefix("task_")
+                                            .toLongOrNull()
+                                        val fromIndex = localActiveTasks.indexOfFirst { it.id == task.id }
+                                        val toIndex = if (targetId != null) {
+                                            localActiveTasks.indexOfFirst { it.id == targetId }
+                                        } else {
+                                            -1
+                                        }
+                                        if (fromIndex != -1 && toIndex != -1 && fromIndex != toIndex) {
+                                            localActiveTasks = localActiveTasks.toMutableList().apply {
+                                                add(toIndex, removeAt(fromIndex))
+                                            }
+                                            dragOffsetY -= (targetItem.offset - draggedItem.offset).toFloat()
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        }
+                                    }
+
+                                    val viewportStart = listState.layoutInfo.viewportStartOffset
+                                    val viewportEnd = listState.layoutInfo.viewportEndOffset
+                                    val topEdge = draggedItem.offset + dragOffsetY
+                                    val bottomEdge = topEdge + draggedItem.size
+                                    if (topEdge < viewportStart + 110f) {
+                                        coroutineScope.launch { listState.scrollBy(-14f) }
+                                    } else if (bottomEdge > viewportEnd - 110f) {
+                                        coroutineScope.launch { listState.scrollBy(14f) }
+                                    }
+                                },
+                                onDragEnd = {
+                                    val finalIds = localActiveTasks.map { it.id }
+                                    draggingTaskId = null
+                                    dragOffsetY = 0f
+                                    onReorderTasks(finalIds)
+                                },
+                                onDragCancel = {
+                                    draggingTaskId = null
+                                    dragOffsetY = 0f
+                                    localActiveTasks = uiState.activeTasks
+                                },
+                            )
+                        }
+
                     TaskRowCard(
-                        modifier = Modifier.animateItem(),
+                        modifier = dragModifier,
                         task = task,
+                        visuallyChecked = task.isCompleted || task.id in completingIds,
+                        isDragging = isDragging,
+                        shadowElevation = elevation,
                         canMoveUp = index > 0,
-                        canMoveDown = index < uiState.activeTasks.lastIndex,
-                        onToggle = { onToggleTask(task.id) },
+                        canMoveDown = index < localActiveTasks.lastIndex,
+                        onToggle = { triggerFluidToggle(task) },
                         onEdit = { editingTask = task },
                         onMoveUp = { onMoveTaskUp(task.id) },
                         onMoveDown = { onMoveTaskDown(task.id) },
@@ -276,9 +444,12 @@ fun PinListScreen(
                         TaskRowCard(
                             modifier = Modifier.animateItem(),
                             task = task,
+                            visuallyChecked = task.isCompleted,
+                            isDragging = false,
+                            shadowElevation = 0.dp,
                             canMoveUp = false,
                             canMoveDown = false,
-                            onToggle = { onToggleTask(task.id) },
+                            onToggle = { triggerFluidToggle(task) },
                             onEdit = { editingTask = task },
                             onMoveUp = {},
                             onMoveDown = {},
@@ -778,9 +949,129 @@ private fun SectionHeader(title: String) {
 }
 
 @Composable
+private fun AnimatedTaskCheckbox(
+    checked: Boolean,
+    onToggle: () -> Unit,
+) {
+    val boxColor by animateColorAsState(
+        targetValue = if (checked) EmeraldDone else Color.Transparent,
+        animationSpec = tween(durationMillis = 180),
+        label = "checkbox_bg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (checked) EmeraldDone else TextSecondary,
+        animationSpec = tween(durationMillis = 180),
+        label = "checkbox_border",
+    )
+
+    val scale = remember { Animatable(1f) }
+    val checkProgress = remember { Animatable(if (checked) 1f else 0f) }
+    val pulseRadius = remember { Animatable(1f) }
+    val pulseAlpha = remember { Animatable(0f) }
+
+    LaunchedEffect(checked) {
+        if (checked) {
+            launch {
+                scale.snapTo(0.88f)
+                scale.animateTo(
+                    targetValue = 1.22f,
+                    animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+                )
+                scale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                )
+            }
+            launch {
+                checkProgress.snapTo(0f)
+                checkProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                )
+            }
+            launch {
+                pulseRadius.snapTo(0.95f)
+                pulseAlpha.snapTo(0.45f)
+                launch {
+                    pulseRadius.animateTo(1.7f, tween(durationMillis = 280, easing = FastOutSlowInEasing))
+                }
+                pulseAlpha.animateTo(0f, tween(durationMillis = 280))
+            }
+        } else {
+            launch { checkProgress.animateTo(0f, tween(durationMillis = 120)) }
+            launch { scale.animateTo(1f, spring(stiffness = Spring.StiffnessMedium)) }
+        }
+    }
+
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onToggle,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (pulseAlpha.value > 0.01f) {
+            Canvas(modifier = Modifier.size(22.dp)) {
+                drawCircle(
+                    color = EmeraldDone.copy(alpha = pulseAlpha.value),
+                    radius = (size.minDimension / 2f) * pulseRadius.value,
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                }
+                .clip(RoundedCornerShape(6.dp))
+                .background(boxColor)
+                .border(1.8.dp, borderColor, RoundedCornerShape(6.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checkProgress.value > 0.01f) {
+                Canvas(modifier = Modifier.size(14.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val fullPath = Path().apply {
+                        moveTo(w * 0.16f, h * 0.52f)
+                        lineTo(w * 0.42f, h * 0.78f)
+                        lineTo(w * 0.86f, h * 0.24f)
+                    }
+                    val trimmedPath = Path()
+                    val measure = PathMeasure().apply { setPath(fullPath, false) }
+                    measure.getSegment(0f, measure.length * checkProgress.value, trimmedPath, true)
+                    drawPath(
+                        path = trimmedPath,
+                        color = BackgroundDark,
+                        style = Stroke(
+                            width = 2.3.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TaskRowCard(
     modifier: Modifier = Modifier,
     task: TaskEntity,
+    visuallyChecked: Boolean,
+    isDragging: Boolean,
+    shadowElevation: androidx.compose.ui.unit.Dp,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onToggle: () -> Unit,
@@ -789,19 +1080,27 @@ private fun TaskRowCard(
     onMoveDown: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val boxColor by animateColorAsState(
-        targetValue = if (task.isCompleted) EmeraldDone else Color.Transparent,
-        label = "checkbox_bg",
+    val cardColor by animateColorAsState(
+        targetValue = if (isDragging) SurfaceElevatedDark else SurfaceDark,
+        animationSpec = tween(durationMillis = 150),
+        label = "card_bg",
     )
-    val borderColor by animateColorAsState(
-        targetValue = if (task.isCompleted) EmeraldDone else TextSecondary,
-        label = "checkbox_border",
+    val cardBorder by animateColorAsState(
+        targetValue = if (isDragging) PrimarySky.copy(alpha = 0.65f) else BorderSubtle,
+        animationSpec = tween(durationMillis = 150),
+        label = "card_border",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (visuallyChecked) TextMuted else TextPrimary,
+        animationSpec = tween(durationMillis = 180),
+        label = "title_color",
     )
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = SurfaceDark,
-        border = BorderStroke(1.dp, BorderSubtle),
+        color = cardColor,
+        shadowElevation = shadowElevation,
+        border = BorderStroke(1.dp, cardBorder),
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
@@ -810,31 +1109,10 @@ private fun TaskRowCard(
                 .padding(start = 6.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onToggle),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(boxColor)
-                        .border(1.8.dp, borderColor, RoundedCornerShape(6.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (task.isCompleted) {
-                        Text(
-                            text = "✓",
-                            color = BackgroundDark,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-            }
+            AnimatedTaskCheckbox(
+                checked = visuallyChecked,
+                onToggle = onToggle,
+            )
 
             Column(
                 modifier = Modifier
@@ -846,8 +1124,8 @@ private fun TaskRowCard(
                 Text(
                     text = task.title,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (task.isCompleted) TextMuted else TextPrimary,
-                    textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                    color = textColor,
+                    textDecoration = if (visuallyChecked) TextDecoration.LineThrough else TextDecoration.None,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )

@@ -74,6 +74,8 @@ class TaskRepository(
 
     suspend fun moveTaskDown(taskId: Long): Boolean = taskDao.moveActiveTask(taskId, +1)
 
+    suspend fun reorderActiveTasks(orderedIds: List<Long>) = taskDao.reorderActiveTasks(orderedIds)
+
     suspend fun deleteTask(taskId: Long) {
         taskDao.markDeleted(taskId)
     }

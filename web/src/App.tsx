@@ -34,6 +34,14 @@ function SyncIcon({ spinning }: { spinning: boolean }) {
   );
 }
 
+function CheckMarkSvg() {
+  return (
+    <svg className="check-svg" viewBox="0 0 24 24" aria-hidden="true">
+      <path className="check-path" d="M4.5 12.5 9.5 17.5 19.5 6.5" />
+    </svg>
+  );
+}
+
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -45,8 +53,21 @@ export function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [completedExpanded, setCompletedExpanded] = useState(false);
+  const [completingIds, setCompletingIds] = useState<Record<string, boolean>>({});
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
   const menuRef = useRef<HTMLDivElement>(null);
+  const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const holdTimerRef = useRef<number | null>(null);
+  const dragStateRef = useRef<{
+    active: boolean;
+    id: string;
+    startY: number;
+    pointerId: number;
+  } | null>(null);
+  const suppressNextEditClickRef = useRef(false);
 
   const fetchTasks = useCallback(async () => {
     setIsSyncing(true);
@@ -107,7 +128,9 @@ export function App() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'tasks' },
         () => {
-          fetchTasks();
+          if (!dragStateRef.current?.active) {
+            fetchTasks();
+          }
         },
       )
       .subscribe((status) => {
@@ -123,6 +146,10 @@ export function App() {
 
   const activeTasks = useMemo(() => tasks.filter((t) => !t.is_completed), [tasks]);
   const completedTasks = useMemo(() => tasks.filter((t) => t.is_completed), [tasks]);
+  const activeTasksRef = useRef<TaskRow[]>(activeTasks);
+  activeTasksRef.current = activeTasks;
+  const completedTasksRef = useRef<TaskRow[]>(completedTasks);
+  completedTasksRef.current = completedTasks;
 
   const githubUsername =
     (session?.user.user_metadata?.user_name as string | undefined) ||
@@ -171,7 +198,7 @@ export function App() {
     }
   }
 
-  async function handleToggle(task: TaskRow) {
+  async function commitToggle(task: TaskRow) {
     const nextCompleted = !task.is_completed;
     const now = new Date().toISOString();
     setTasks((prev) =>
@@ -190,7 +217,29 @@ export function App() {
     }
   }
 
+  function handleToggle(task: TaskRow) {
+    if (task.is_completed) {
+      commitToggle(task);
+      return;
+    }
+    if (completingIds[task.id]) return;
+
+    setCompletingIds((prev) => ({ ...prev, [task.id]: true }));
+    window.setTimeout(() => {
+      setCompletingIds((prev) => {
+        const next = { ...prev };
+        delete next[task.id];
+        return next;
+      });
+      commitToggle(task);
+    }, 280);
+  }
+
   function startEdit(task: TaskRow) {
+    if (suppressNextEditClickRef.current) {
+      suppressNextEditClickRef.current = false;
+      return;
+    }
     setEditingId(task.id);
     setEditingText(task.title);
   }
@@ -215,6 +264,23 @@ export function App() {
     }
   }
 
+  async function persistActiveOrder(reorderedActive: TaskRow[]) {
+    const now = new Date().toISOString();
+    const updatedActive = reorderedActive.map((t, i) => ({
+      ...t,
+      sort_order: i,
+      updated_at: now,
+    }));
+
+    setTasks([...updatedActive, ...completedTasksRef.current]);
+
+    const { error } = await supabase.from('tasks').upsert(updatedActive, { onConflict: 'id' });
+    if (error) {
+      setErrorMsg(error.message);
+      fetchTasks();
+    }
+  }
+
   async function moveActiveTask(index: number, delta: number) {
     const target = index + delta;
     if (target < 0 || target >= activeTasks.length) return;
@@ -222,21 +288,7 @@ export function App() {
     const reordered = [...activeTasks];
     const [moved] = reordered.splice(index, 1);
     reordered.splice(target, 0, moved);
-
-    const now = new Date().toISOString();
-    const updatedActive = reordered.map((t, i) => ({
-      ...t,
-      sort_order: i,
-      updated_at: now,
-    }));
-
-    setTasks([...updatedActive, ...completedTasks]);
-
-    const { error } = await supabase.from('tasks').upsert(updatedActive, { onConflict: 'id' });
-    if (error) {
-      setErrorMsg(error.message);
-      fetchTasks();
-    }
+    await persistActiveOrder(reordered);
   }
 
   async function handleDelete(taskId: string) {
@@ -246,6 +298,108 @@ export function App() {
       setErrorMsg(error.message);
       fetchTasks();
     }
+  }
+
+  function cancelHoldTimer() {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  }
+
+  function handleCardPointerDown(e: React.PointerEvent<HTMLDivElement>, task: TaskRow) {
+    if (editingId === task.id) return;
+    if ((e.target as HTMLElement).closest('button, input')) return;
+    if (e.button !== 0) return;
+
+    const cardEl = e.currentTarget;
+    const pointerId = e.pointerId;
+    const startY = e.clientY;
+    cancelHoldTimer();
+
+    dragStateRef.current = {
+      active: false,
+      id: task.id,
+      startY,
+      pointerId,
+    };
+
+    holdTimerRef.current = window.setTimeout(() => {
+      const current = dragStateRef.current;
+      if (!current || current.id !== task.id) return;
+      current.active = true;
+      suppressNextEditClickRef.current = true;
+      try {
+        cardEl.setPointerCapture(pointerId);
+      } catch {
+        // Ignore if pointer already released
+      }
+      setDraggingId(task.id);
+      setDragOffsetY(0);
+    }, 160);
+  }
+
+  function handleCardPointerMove(e: React.PointerEvent<HTMLDivElement>, task: TaskRow) {
+    const state = dragStateRef.current;
+    if (!state || state.id !== task.id) return;
+
+    if (!state.active) {
+      if (Math.abs(e.clientY - state.startY) > 10) {
+        cancelHoldTimer();
+        dragStateRef.current = null;
+      }
+      return;
+    }
+
+    e.preventDefault();
+    const offset = e.clientY - state.startY;
+    setDragOffsetY(offset);
+
+    const draggedEl = rowRefs.current[task.id];
+    if (!draggedEl) return;
+    const draggedRect = draggedEl.getBoundingClientRect();
+    const draggedCenterY = draggedRect.top + draggedRect.height / 2;
+
+    const currentActive = activeTasksRef.current;
+    const fromIdx = currentActive.findIndex((t) => t.id === task.id);
+    if (fromIdx === -1) return;
+
+    for (let i = 0; i < currentActive.length; i++) {
+      if (i === fromIdx) continue;
+      const candidate = currentActive[i];
+      const el = rowRefs.current[candidate.id];
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      const crossedDown = i > fromIdx && draggedCenterY > rect.top + rect.height * 0.5;
+      const crossedUp = i < fromIdx && draggedCenterY < rect.bottom - rect.height * 0.5;
+      if (crossedDown || crossedUp) {
+        const reordered = [...currentActive];
+        const [moved] = reordered.splice(fromIdx, 1);
+        reordered.splice(i, 0, moved);
+        setTasks([...reordered, ...completedTasksRef.current]);
+
+        const shift = rect.top - draggedRect.top;
+        state.startY += shift;
+        setDragOffsetY(e.clientY - state.startY);
+        break;
+      }
+    }
+  }
+
+  function finishDrag(e: React.PointerEvent<HTMLDivElement>) {
+    cancelHoldTimer();
+    const state = dragStateRef.current;
+    dragStateRef.current = null;
+    if (!state || !state.active) return;
+
+    try {
+      e.currentTarget.releasePointerCapture(state.pointerId);
+    } catch {
+      // Ignore
+    }
+    setDraggingId(null);
+    setDragOffsetY(0);
+    persistActiveOrder(activeTasksRef.current);
   }
 
   if (authLoading) {
@@ -383,69 +537,92 @@ export function App() {
             <span>Active ({activeTasks.length})</span>
           </div>
           <div className="task-list">
-            {activeTasks.map((task, idx) => (
-              <div key={task.id} className="task-card">
-                <button
-                  type="button"
-                  className="checkbox-btn"
-                  onClick={() => handleToggle(task)}
-                  aria-label={`Complete ${task.title}`}
-                />
-                <div className="task-body" onClick={() => startEdit(task)}>
-                  {editingId === task.id ? (
-                    <input
-                      className="edit-input"
-                      autoFocus
-                      value={editingText}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => setEditingText(e.target.value)}
-                      onBlur={() => saveEdit(task)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') saveEdit(task);
-                        if (e.key === 'Escape') setEditingId(null);
-                      }}
-                    />
-                  ) : (
-                    <p className="task-title">{task.title}</p>
-                  )}
-                </div>
+            {activeTasks.map((task, idx) => {
+              const isDragging = draggingId === task.id;
+              const isVisuallyChecked = task.is_completed || Boolean(completingIds[task.id]);
+              return (
+                <div
+                  key={task.id}
+                  ref={(el) => {
+                    rowRefs.current[task.id] = el;
+                  }}
+                  className={`task-card ${isDragging ? 'dragging' : ''}`}
+                  style={
+                    isDragging
+                      ? { transform: `translateY(${dragOffsetY}px) scale(1.02)` }
+                      : undefined
+                  }
+                  onPointerDown={(e) => handleCardPointerDown(e, task)}
+                  onPointerMove={(e) => handleCardPointerMove(e, task)}
+                  onPointerUp={finishDrag}
+                  onPointerCancel={finishDrag}
+                >
+                  <button
+                    type="button"
+                    className={`checkbox-btn ${isVisuallyChecked ? 'checked' : ''}`}
+                    onClick={() => handleToggle(task)}
+                    aria-label={`Complete ${task.title}`}
+                  >
+                    {isVisuallyChecked && <CheckMarkSvg />}
+                  </button>
+                  <div className="task-body" onClick={() => startEdit(task)}>
+                    {editingId === task.id ? (
+                      <input
+                        className="edit-input"
+                        autoFocus
+                        value={editingText}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setEditingText(e.target.value)}
+                        onBlur={() => saveEdit(task)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') saveEdit(task);
+                          if (e.key === 'Escape') setEditingId(null);
+                        }}
+                      />
+                    ) : (
+                      <p className={`task-title ${isVisuallyChecked ? 'completed' : ''}`}>
+                        {task.title}
+                      </p>
+                    )}
+                  </div>
 
-                <div className="row-actions">
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    disabled={idx === 0}
-                    onClick={() => moveActiveTask(idx, -1)}
-                    aria-label="Move up"
-                  >
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    disabled={idx === activeTasks.length - 1}
-                    onClick={() => moveActiveTask(idx, 1)}
-                    aria-label="Move down"
-                  >
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn danger"
-                    onClick={() => handleDelete(task.id)}
-                    aria-label="Delete task"
-                  >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
-                    </svg>
-                  </button>
+                  <div className="row-actions">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={idx === 0}
+                      onClick={() => moveActiveTask(idx, -1)}
+                      aria-label="Move up"
+                    >
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={idx === activeTasks.length - 1}
+                      onClick={() => moveActiveTask(idx, 1)}
+                      aria-label="Move down"
+                    >
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn danger"
+                      onClick={() => handleDelete(task.id)}
+                      aria-label="Delete task"
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
+                      </svg>
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </>
       )}
@@ -479,7 +656,7 @@ export function App() {
                     onClick={() => handleToggle(task)}
                     aria-label={`Uncheck ${task.title}`}
                   >
-                    ✓
+                    <CheckMarkSvg />
                   </button>
                   <div className="task-body" onClick={() => startEdit(task)}>
                     {editingId === task.id ? (

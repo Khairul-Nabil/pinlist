@@ -83,6 +83,18 @@ interface TaskDao {
     }
 
     @Transaction
+    suspend fun reorderActiveTasks(orderedIds: List<Long>) {
+        val existingById = getActiveTasksOrdered().associateBy { it.id }
+        val now = System.currentTimeMillis()
+        orderedIds.forEachIndexed { index, taskId ->
+            val current = existingById[taskId]
+            if (current != null && current.sortOrder != index) {
+                updateSortOrder(taskId, index, now)
+            }
+        }
+    }
+
+    @Transaction
     suspend fun reconcileFromCloud(cloudTasks: List<TaskEntity>): Boolean {
         var changed = false
         val cloudIds = cloudTasks.mapTo(HashSet(cloudTasks.size)) { it.remoteId }

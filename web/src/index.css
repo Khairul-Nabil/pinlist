@@ -290,10 +290,23 @@ input {
   border: 1px solid var(--border);
   border-radius: 14px;
   padding: 10px 10px 10px 12px;
-  transition: border-color 0.15s ease;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease, transform 0.18s cubic-bezier(0.2, 0, 0, 1);
+  touch-action: pan-y;
+}
+
+.task-card.dragging {
+  position: relative;
+  z-index: 20;
+  background: var(--surface-elevated);
+  border-color: rgba(56, 189, 248, 0.7);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
+  transition: border-color 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
+  user-select: none;
+  cursor: grabbing;
 }
 
 .checkbox-btn {
+  position: relative;
   width: 22px;
   height: 22px;
   border-radius: 6px;
@@ -305,12 +318,76 @@ input {
   flex-shrink: 0;
   padding: 0;
   color: var(--bg);
-  transition: all 0.15s ease;
+  transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.16s ease;
+}
+
+.checkbox-btn:active {
+  transform: scale(0.9);
 }
 
 .checkbox-btn.checked {
   background: var(--emerald);
   border-color: var(--emerald);
+  animation: check-pop 0.3s cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+.checkbox-btn.checked::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 8px;
+  border: 2px solid var(--emerald);
+  opacity: 0;
+  pointer-events: none;
+  animation: check-ring 0.34s ease-out;
+}
+
+.check-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.check-path {
+  fill: none;
+  stroke: var(--bg);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 24;
+  stroke-dashoffset: 0;
+  animation: check-draw 0.22s ease-out;
+}
+
+@keyframes check-pop {
+  0% {
+    transform: scale(0.86);
+  }
+  45% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes check-draw {
+  0% {
+    stroke-dashoffset: 24;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes check-ring {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
 }
 
 .task-body {

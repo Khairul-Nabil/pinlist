@@ -169,6 +169,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun reorderActiveTasks(orderedIds: List<Long>) {
+        viewModelScope.launch {
+            repository.reorderActiveTasks(orderedIds)
+            NotificationHelper.postOrUpdateNotification(app)
+            syncManager.requestSyncAsync()
+        }
+    }
+
     fun deleteTask(taskId: Long) {
         viewModelScope.launch {
             repository.deleteTask(taskId)
