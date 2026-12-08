@@ -240,6 +240,8 @@ class CloudSyncManager(
                             heartbeatJob = scope.launch {
                                 while (isActive) {
                                     delay(25_000L)
+                                    // Keep the Realtime channel JWT fresh across multi-hour sessions.
+                                    ensureValidSession()
                                     val hb = JSONObject().apply {
                                         put("topic", "phoenix")
                                         put("event", "heartbeat")
