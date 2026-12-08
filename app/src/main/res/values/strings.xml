@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PinList</string>
+    <string name="notification_channel_name">Pinned Checklist</string>
+    <string name="notification_channel_description">Persistent interactive task checklist in the notification shade</string>
+    <string name="quick_add_label">Quick Add</string>
+    <string name="quick_add_hint">Add a pinned task…</string>
+    <string name="notif_empty_state">No tasks yet — tap Quick Add below</string>
+    <string name="notif_all_done_title">All tasks complete</string>
+    <string name="notif_tap_to_expand">Expand to check off or add tasks</string>
+</resources>

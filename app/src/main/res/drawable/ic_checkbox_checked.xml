@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp"
+    android:height="20dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@color/notif_checkbox_checked"
+        android:pathData="M6,3L18,3A3,3 0,0 1,21 6L21,18A3,3 0,0 1,18 21L6,21A3,3 0,0 1,3 18L3,6A3,3 0,0 1,6 3z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M7.5,12.2L10.6,15.3L16.8,9"
+        android:strokeWidth="2.3"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

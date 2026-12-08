@@ -1,0 +1,319 @@
+package com.pinlist.app.cloud
+
+import android.content.Context
+import android.net.Uri
+import com.pinlist.app.data.AuthSession
+import com.pinlist.app.data.TaskRepository
+import com.pinlist.app.notification.NotificationHelper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+
+sealed interface SyncState {
+    data object SignedOut : SyncState
+    data object Syncing : SyncState
+    data object Live : SyncState
+    data class Error(val message: String) : SyncState
+}
+
+class CloudSyncManager(
+    private val appContext: Context,
+    private val repository: TaskRepository,
+    private val client: SupabaseClient = SupabaseClient(),
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncMutex = Mutex()
+
+    private val _syncState = MutableStateFlow<SyncState>(SyncState.SignedOut)
+    val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
+
+    private var realtimeJob: Job? = null
+    private var activeSocket: WebSocket? = null
+    private var currentRealtimeUserId: String? = null
+
+    init {
+        scope.launch {
+            repository.authSessionFlow
+                .distinctUntilChangedBy { it?.userId }
+                .collect { session ->
+                    if (session == null) {
+                        stopRealtimeInternal()
+                        _syncState.value = SyncState.SignedOut
+                    } else {
+                        syncNow()
+                        ensureRealtimeRunning()
+                    }
+                }
+        }
+    }
+
+    suspend fun createGitHubSignInUri(): Uri {
+        val verifier = client.generatePkceVerifier()
+        repository.savePkceVerifier(verifier)
+        return client.buildGitHubAuthUri(verifier)
+    }
+
+    suspend fun handleAuthCallbackUri(uri: Uri): Result<AuthSession> {
+        return runCatching {
+            val errorDesc = uri.getQueryParameter("error_description")
+                ?: uri.getQueryParameter("error")
+            if (!errorDesc.isNullOrBlank()) {
+                throw IllegalStateException(errorDesc)
+            }
+
+            val code = uri.getQueryParameter("code")
+            val session = if (!code.isNullOrBlank()) {
+                val verifier = repository.consumePkceVerifier()
+                    ?: throw IllegalStateException("Missing PKCE verifier; please retry sign-in.")
+                client.exchangePkceCode(code, verifier)
+            } else {
+                val fragmentParams = parseFragment(uri.fragment)
+                val accessToken = fragmentParams["access_token"]
+                val refreshToken = fragmentParams["refresh_token"]
+                val expiresIn = fragmentParams["expires_in"]?.toLongOrNull() ?: 3600L
+                if (accessToken.isNullOrBlank() || refreshToken.isNullOrBlank()) {
+                    throw IllegalStateException("Auth callback missing code or token.")
+                }
+                client.fetchUserFromAccessToken(accessToken, refreshToken, expiresIn)
+            }
+
+            repository.saveAuthSession(session)
+            syncNow()
+            ensureRealtimeRunning()
+            session
+        }.onFailure { err ->
+            _syncState.value = SyncState.Error(err.message ?: "Sign-in failed")
+        }
+    }
+
+    suspend fun signOut() {
+        stopRealtimeInternal()
+        repository.clearAuthSession()
+        _syncState.value = SyncState.SignedOut
+    }
+
+    fun requestSyncAsync() {
+        scope.launch {
+            syncNow()
+        }
+    }
+
+    fun ensureRealtimeRunning() {
+        scope.launch {
+            val session = repository.getAuthSession() ?: return@launch
+            if (realtimeJob?.isActive == true && currentRealtimeUserId == session.userId) {
+                return@launch
+            }
+            startRealtimeInternal(session.userId)
+        }
+    }
+
+    suspend fun syncNow(): Boolean = syncMutex.withLock {
+        val session = ensureValidSession() ?: return@withLock false
+        _syncState.value = SyncState.Syncing
+
+        return@withLock try {
+            // 1. Push pending local creates, edits, toggles, reorders, and deletes first.
+            val pending = repository.getPendingSyncTasks()
+            val toDelete = pending.filter { it.isDeleted }
+            val toUpsert = pending.filter { !it.isDeleted }
+
+            if (toDelete.isNotEmpty()) {
+                client.deleteTasks(session.accessToken, toDelete.map { it.remoteId })
+                repository.hardDeleteSyncedTombstones(toDelete.map { it.id })
+            }
+            if (toUpsert.isNotEmpty()) {
+                client.upsertTasks(session.accessToken, session.userId, toUpsert)
+                repository.markTasksSynced(toUpsert.map { it.id })
+            }
+
+            // 2. Pull cloud state and reconcile into Room.
+            val cloudTasks = client.fetchAllTasks(session.accessToken)
+            val changed = repository.reconcileFromCloud(cloudTasks)
+            if (changed) {
+                NotificationHelper.postOrUpdateNotification(appContext)
+            }
+
+            _syncState.value = SyncState.Live
+            true
+        } catch (authEx: SupabaseAuthException) {
+            if (authEx.statusCode == 401 || authEx.statusCode == 403) {
+                _syncState.value = SyncState.Error("Auth denied (${authEx.statusCode})")
+            } else {
+                _syncState.value = SyncState.Error(authEx.message ?: "Sync failed")
+            }
+            false
+        } catch (ex: Exception) {
+            _syncState.value = SyncState.Error(ex.message ?: "Offline")
+            false
+        }
+    }
+
+    private suspend fun ensureValidSession(): AuthSession? {
+        val session = repository.getAuthSession() ?: return null
+        val now = System.currentTimeMillis()
+        if (session.expiresAtMs - now > 60_000L) {
+            return session
+        }
+        return try {
+            val refreshed = client.refreshSession(session.refreshToken)
+            repository.saveAuthSession(refreshed)
+            sendAccessTokenToActiveSocket(refreshed.accessToken)
+            refreshed
+        } catch (authEx: SupabaseAuthException) {
+            if (authEx.statusCode == 400 || authEx.statusCode == 401) {
+                repository.clearAuthSession()
+                _syncState.value = SyncState.SignedOut
+            }
+            null
+        } catch (_: Exception) {
+            session
+        }
+    }
+
+    private fun startRealtimeInternal(userId: String) {
+        realtimeJob?.cancel()
+        activeSocket?.close(1000, "Restart")
+        currentRealtimeUserId = userId
+
+        realtimeJob = scope.launch {
+            var backoffMs = 2_000L
+            while (isActive) {
+                val session = ensureValidSession()
+                if (session == null) {
+                    delay(5_000L)
+                    continue
+                }
+
+                val disconnectedSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
+                var heartbeatJob: Job? = null
+
+                val socket = client.openRealtimeSocket(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            backoffMs = 2_000L
+                            val joinMsg = JSONObject().apply {
+                                put("topic", "realtime:public:tasks")
+                                put("event", "phx_join")
+                                put(
+                                    "payload",
+                                    JSONObject().apply {
+                                        put(
+                                            "config",
+                                            JSONObject().apply {
+                                                put("broadcast", JSONObject().put("self", false))
+                                                put("presence", JSONObject().put("key", ""))
+                                                put(
+                                                    "postgres_changes",
+                                                    JSONArray().put(
+                                                        JSONObject().apply {
+                                                            put("event", "*")
+                                                            put("schema", "public")
+                                                            put("table", "tasks")
+                                                        },
+                                                    ),
+                                                )
+                                            },
+                                        )
+                                        put("access_token", session.accessToken)
+                                    },
+                                )
+                                put("ref", "1")
+                            }
+                            webSocket.send(joinMsg.toString())
+
+                            heartbeatJob = scope.launch {
+                                while (isActive) {
+                                    delay(25_000L)
+                                    val hb = JSONObject().apply {
+                                        put("topic", "phoenix")
+                                        put("event", "heartbeat")
+                                        put("payload", JSONObject())
+                                        put("ref", "hb")
+                                    }
+                                    webSocket.send(hb.toString())
+                                }
+                            }
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val msg = runCatching { JSONObject(text) }.getOrNull() ?: return
+                            val event = msg.optString("event")
+                            if (event == "postgres_changes") {
+                                scope.launch { syncNow() }
+                            } else if (event == "phx_reply") {
+                                val status = msg.optJSONObject("payload")?.optString("status")
+                                if (status == "ok" && msg.optString("topic") == "realtime:public:tasks") {
+                                    _syncState.value = SyncState.Live
+                                }
+                            }
+                        }
+
+                        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                            heartbeatJob?.cancel()
+                            if (!disconnectedSignal.isCompleted) {
+                                disconnectedSignal.complete(Unit)
+                            }
+                        }
+
+                        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                            heartbeatJob?.cancel()
+                            if (!disconnectedSignal.isCompleted) {
+                                disconnectedSignal.complete(Unit)
+                            }
+                        }
+                    },
+                )
+                activeSocket = socket
+
+                disconnectedSignal.await()
+                heartbeatJob?.cancel()
+                if (!isActive) break
+                delay(backoffMs)
+                backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
+            }
+        }
+    }
+
+    private fun stopRealtimeInternal() {
+        realtimeJob?.cancel()
+        realtimeJob = null
+        currentRealtimeUserId = null
+        activeSocket?.close(1000, "Signed out")
+        activeSocket = null
+    }
+
+    private fun sendAccessTokenToActiveSocket(accessToken: String) {
+        val msg = JSONObject().apply {
+            put("topic", "realtime:public:tasks")
+            put("event", "access_token")
+            put("payload", JSONObject().put("access_token", accessToken))
+            put("ref", "token_refresh")
+        }
+        activeSocket?.send(msg.toString())
+    }
+
+    private fun parseFragment(fragment: String?): Map<String, String> {
+        if (fragment.isNullOrBlank()) return emptyMap()
+        return fragment.split("&").mapNotNull { part ->
+            val idx = part.indexOf('=')
+            if (idx <= 0) null
+            else Uri.decode(part.substring(0, idx)) to Uri.decode(part.substring(idx + 1))
+        }.toMap()
+    }
+}

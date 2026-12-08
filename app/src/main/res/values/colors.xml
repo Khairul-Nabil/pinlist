@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="app_window_bg">#0B0E14</color>
+    <color name="notif_text_primary">#111827</color>
+    <color name="notif_text_secondary">#4B5563</color>
+    <color name="notif_text_completed">#6B7280</color>
+    <color name="notif_accent">#0284C7</color>
+    <color name="notif_checkbox_unchecked">#6B7280</color>
+    <color name="notif_checkbox_checked">#10B981</color>
+</resources>

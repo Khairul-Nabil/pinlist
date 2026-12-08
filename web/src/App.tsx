@@ -1,0 +1,453 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
+import { supabase } from './lib/supabase';
+import type { TaskRow } from './types';
+
+function PinIcon({ size = 20 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M16 12V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v8l-2.3 2.3c-.45.45-.13 1.2.5 1.2H11v5.5c0 .55.45 1 1 1s1-.45 1-1V15.5h4.8c.63 0 .95-.75.5-1.2L16 12z" />
+    </svg>
+  );
+}
+
+function GitHubIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92 0.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2z" />
+    </svg>
+  );
+}
+
+export function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [tasks, setTasks] = useState<TaskRow[]>([]);
+  const [draft, setDraft] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState('');
+  const [liveStatus, setLiveStatus] = useState<'connecting' | 'live' | 'offline'>('connecting');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const fetchTasks = useCallback(async () => {
+    const { data, error } = await supabase
+      .from('tasks')
+      .select('id,user_id,title,is_completed,sort_order,created_at,updated_at')
+      .order('is_completed', { ascending: true })
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      setErrorMsg(error.message);
+      return;
+    }
+    setErrorMsg(null);
+    setTasks((data as TaskRow[]) || []);
+  }, []);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      setAuthLoading(false);
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      setAuthLoading(false);
+    });
+
+    return () => {
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!session) {
+      setTasks([]);
+      return;
+    }
+
+    fetchTasks();
+
+    const channel = supabase
+      .channel('pinlist-tasks-web')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'tasks' },
+        () => {
+          fetchTasks();
+        },
+      )
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') setLiveStatus('live');
+        else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') setLiveStatus('offline');
+        else setLiveStatus('connecting');
+      });
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [session, fetchTasks]);
+
+  const activeTasks = useMemo(() => tasks.filter((t) => !t.is_completed), [tasks]);
+  const completedTasks = useMemo(() => tasks.filter((t) => t.is_completed), [tasks]);
+
+  const githubUsername =
+    (session?.user.user_metadata?.user_name as string | undefined) ||
+    (session?.user.user_metadata?.preferred_username as string | undefined) ||
+    session?.user.email ||
+    'GitHub';
+
+  async function handleSignInWithGitHub() {
+    setErrorMsg(null);
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'github',
+      options: { redirectTo: window.location.origin },
+    });
+    if (error) setErrorMsg(error.message);
+  }
+
+  async function handleSignOut() {
+    await supabase.auth.signOut();
+  }
+
+  async function handleAddTask(e: React.FormEvent) {
+    e.preventDefault();
+    const title = draft.trim();
+    if (!title || !session) return;
+
+    const maxOrder = tasks.reduce((max, t) => Math.max(max, t.sort_order), -1);
+    const now = new Date().toISOString();
+    const newRow: TaskRow = {
+      id: crypto.randomUUID(),
+      user_id: session.user.id,
+      title,
+      is_completed: false,
+      sort_order: maxOrder + 1,
+      created_at: now,
+      updated_at: now,
+    };
+
+    setDraft('');
+    setTasks((prev) => [...prev, newRow]);
+
+    const { error } = await supabase.from('tasks').insert(newRow);
+    if (error) {
+      setErrorMsg(error.message);
+      fetchTasks();
+    }
+  }
+
+  async function handleToggle(task: TaskRow) {
+    const nextCompleted = !task.is_completed;
+    const now = new Date().toISOString();
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === task.id ? { ...t, is_completed: nextCompleted, updated_at: now } : t,
+      ),
+    );
+
+    const { error } = await supabase
+      .from('tasks')
+      .update({ is_completed: nextCompleted, updated_at: now })
+      .eq('id', task.id);
+    if (error) {
+      setErrorMsg(error.message);
+      fetchTasks();
+    }
+  }
+
+  function startEdit(task: TaskRow) {
+    setEditingId(task.id);
+    setEditingText(task.title);
+  }
+
+  async function saveEdit(task: TaskRow) {
+    const trimmed = editingText.trim();
+    setEditingId(null);
+    if (!trimmed || trimmed === task.title) return;
+
+    const now = new Date().toISOString();
+    setTasks((prev) =>
+      prev.map((t) => (t.id === task.id ? { ...t, title: trimmed, updated_at: now } : t)),
+    );
+
+    const { error } = await supabase
+      .from('tasks')
+      .update({ title: trimmed, updated_at: now })
+      .eq('id', task.id);
+    if (error) {
+      setErrorMsg(error.message);
+      fetchTasks();
+    }
+  }
+
+  async function moveActiveTask(index: number, delta: number) {
+    const target = index + delta;
+    if (target < 0 || target >= activeTasks.length) return;
+
+    const reordered = [...activeTasks];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(target, 0, moved);
+
+    const now = new Date().toISOString();
+    const updatedActive = reordered.map((t, i) => ({
+      ...t,
+      sort_order: i,
+      updated_at: now,
+    }));
+
+    setTasks([...updatedActive, ...completedTasks]);
+
+    const { error } = await supabase.from('tasks').upsert(updatedActive, { onConflict: 'id' });
+    if (error) {
+      setErrorMsg(error.message);
+      fetchTasks();
+    }
+  }
+
+  async function handleDelete(taskId: string) {
+    setTasks((prev) => prev.filter((t) => t.id !== taskId));
+    const { error } = await supabase.from('tasks').delete().eq('id', taskId);
+    if (error) {
+      setErrorMsg(error.message);
+      fetchTasks();
+    }
+  }
+
+  async function handleClearCompleted() {
+    const ids = completedTasks.map((t) => t.id);
+    if (ids.length === 0) return;
+
+    setTasks((prev) => prev.filter((t) => !t.is_completed));
+    const { error } = await supabase.from('tasks').delete().in('id', ids);
+    if (error) {
+      setErrorMsg(error.message);
+      fetchTasks();
+    }
+  }
+
+  if (authLoading) {
+    return (
+      <main className="app-shell">
+        <div className="auth-card">
+          <div className="brand-icon" style={{ margin: '0 auto' }}>
+            <PinIcon />
+          </div>
+          <p className="auth-desc" style={{ marginTop: 16, marginBottom: 0 }}>
+            Loading PinList…
+          </p>
+        </div>
+      </main>
+    );
+  }
+
+  if (!session) {
+    return (
+      <main className="app-shell">
+        <div className="auth-card">
+          <div className="brand-icon" style={{ margin: '0 auto', width: 52, height: 52 }}>
+            <PinIcon size={26} />
+          </div>
+          <h1 className="auth-title">PinList</h1>
+          <p className="auth-desc">
+            Keep a live checklist pinned in your Android notification shade and synced in real time
+            across your PC.
+          </p>
+          {errorMsg && <div className="error-banner">{errorMsg}</div>}
+          <button type="button" className="btn-github" onClick={handleSignInWithGitHub}>
+            <GitHubIcon />
+            Sign in with GitHub
+          </button>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="app-shell">
+      <header className="header">
+        <div className="brand">
+          <div className="brand-icon">
+            <PinIcon />
+          </div>
+          <div>
+            <h1 className="brand-title">PinList</h1>
+            <p className="brand-subtitle">
+              {activeTasks.length === 0 && completedTasks.length === 0
+                ? 'Ready to pin tasks'
+                : `${activeTasks.length} active · ${completedTasks.length} done`}
+            </p>
+          </div>
+        </div>
+
+        <div className="account-pill">
+          <span className={`status-dot ${liveStatus === 'live' ? 'live' : ''}`} />
+          <span>@{githubUsername}</span>
+          <button type="button" className="btn-ghost" onClick={handleSignOut}>
+            Sign out
+          </button>
+        </div>
+      </header>
+
+      {errorMsg && <div className="error-banner">{errorMsg}</div>}
+
+      <form className="composer" onSubmit={handleAddTask}>
+        <input
+          className="composer-input"
+          type="text"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder="Add a task to pin…"
+        />
+        <button type="submit" className="btn-add" disabled={!draft.trim()} aria-label="Add task">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
+          </svg>
+        </button>
+      </form>
+
+      {activeTasks.length === 0 && completedTasks.length === 0 ? (
+        <div className="empty-card">
+          <div style={{ color: 'var(--primary)', opacity: 0.75 }}>
+            <PinIcon size={32} />
+          </div>
+          <h2 style={{ margin: '10px 0 4px', fontSize: 16 }}>No pinned tasks yet</h2>
+          <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
+            Add a task above to sync it immediately to your phone&apos;s notification shade.
+          </p>
+        </div>
+      ) : null}
+
+      {activeTasks.length > 0 && (
+        <>
+          <div className="section-header">
+            <span>Active ({activeTasks.length})</span>
+            <span className="section-note">Click text to edit · Top 5 in shade</span>
+          </div>
+          <div className="task-list">
+            {activeTasks.map((task, idx) => (
+              <div key={task.id} className={`task-card ${idx < 5 ? 'in-shade' : ''}`}>
+                <button
+                  type="button"
+                  className="checkbox-btn"
+                  onClick={() => handleToggle(task)}
+                  aria-label={`Complete ${task.title}`}
+                />
+                <div className="task-body" onClick={() => startEdit(task)}>
+                  {editingId === task.id ? (
+                    <input
+                      className="edit-input"
+                      autoFocus
+                      value={editingText}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => setEditingText(e.target.value)}
+                      onBlur={() => saveEdit(task)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') saveEdit(task);
+                        if (e.key === 'Escape') setEditingId(null);
+                      }}
+                    />
+                  ) : (
+                    <>
+                      <p className="task-title">{task.title}</p>
+                      {idx < 5 && <span className="shade-badge">IN SHADE</span>}
+                    </>
+                  )}
+                </div>
+
+                <div className="row-actions">
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    disabled={idx === 0}
+                    onClick={() => moveActiveTask(idx, -1)}
+                    aria-label="Move up"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    disabled={idx === activeTasks.length - 1}
+                    onClick={() => moveActiveTask(idx, 1)}
+                    aria-label="Move down"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn danger"
+                    onClick={() => handleDelete(task.id)}
+                    aria-label="Delete task"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {completedTasks.length > 0 && (
+        <>
+          <div className="section-header" style={{ marginTop: 22 }}>
+            <span>Completed ({completedTasks.length})</span>
+            <button type="button" className="btn-clear" onClick={handleClearCompleted}>
+              Clear done
+            </button>
+          </div>
+          <div className="task-list">
+            {completedTasks.map((task) => (
+              <div key={task.id} className="task-card">
+                <button
+                  type="button"
+                  className="checkbox-btn checked"
+                  onClick={() => handleToggle(task)}
+                  aria-label={`Uncheck ${task.title}`}
+                >
+                  ✓
+                </button>
+                <div className="task-body" onClick={() => startEdit(task)}>
+                  {editingId === task.id ? (
+                    <input
+                      className="edit-input"
+                      autoFocus
+                      value={editingText}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => setEditingText(e.target.value)}
+                      onBlur={() => saveEdit(task)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') saveEdit(task);
+                        if (e.key === 'Escape') setEditingId(null);
+                      }}
+                    />
+                  ) : (
+                    <p className="task-title completed">{task.title}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="icon-btn danger"
+                  onClick={() => handleDelete(task.id)}
+                  aria-label="Delete task"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
+                  </svg>
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </main>
+  );
+}

@@ -1,0 +1,174 @@
+package com.pinlist.app.ui
+
+import android.app.Application
+import android.net.Uri
+import android.os.PowerManager
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.pinlist.app.PinListApp
+import com.pinlist.app.cloud.SyncState
+import com.pinlist.app.data.AuthSession
+import com.pinlist.app.data.TaskEntity
+import com.pinlist.app.notification.NotificationHelper
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class SystemStatus(
+    val hasNotificationPermission: Boolean = true,
+    val isIgnoringBatteryOptimizations: Boolean = true,
+)
+
+data class PinListUiState(
+    val activeTasks: List<TaskEntity> = emptyList(),
+    val completedTasks: List<TaskEntity> = emptyList(),
+    val isPinningEnabled: Boolean = true,
+    val systemStatus: SystemStatus = SystemStatus(),
+    val authSession: AuthSession? = null,
+    val syncState: SyncState = SyncState.SignedOut,
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as PinListApp
+    private val repository = app.repository
+    private val syncManager = app.syncManager
+    private val systemStatusFlow = MutableStateFlow(readSystemStatus())
+
+    val uiState: StateFlow<PinListUiState> = combine(
+        repository.allTasksFlow,
+        repository.isPinningEnabledFlow,
+        systemStatusFlow,
+        repository.authSessionFlow,
+        syncManager.syncState,
+    ) { tasks, pinningEnabled, status, authSession, syncState ->
+        PinListUiState(
+            activeTasks = tasks.filter { !it.isCompleted },
+            completedTasks = tasks.filter { it.isCompleted },
+            isPinningEnabled = pinningEnabled,
+            systemStatus = status,
+            authSession = authSession,
+            syncState = syncState,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = PinListUiState(systemStatus = readSystemStatus()),
+    )
+
+    init {
+        viewModelScope.launch {
+            repository.seedInitialTasksIfNeeded()
+            NotificationHelper.syncServiceState(app)
+            syncManager.syncNow()
+            syncManager.ensureRealtimeRunning()
+        }
+    }
+
+    fun refreshSystemStatusAndSync() {
+        systemStatusFlow.value = readSystemStatus()
+        viewModelScope.launch {
+            NotificationHelper.syncServiceState(app)
+            syncManager.syncNow()
+        }
+    }
+
+    suspend fun createGitHubSignInUri(): Uri = syncManager.createGitHubSignInUri()
+
+    fun handleAuthCallback(uri: Uri) {
+        viewModelScope.launch {
+            syncManager.handleAuthCallbackUri(uri)
+            NotificationHelper.postOrUpdateNotification(app)
+        }
+    }
+
+    fun signOut() {
+        viewModelScope.launch {
+            syncManager.signOut()
+        }
+    }
+
+    fun syncNow() {
+        syncManager.requestSyncAsync()
+    }
+
+    fun addTask(title: String) {
+        viewModelScope.launch {
+            if (repository.addTask(title) != null) {
+                NotificationHelper.syncServiceState(app)
+                syncManager.requestSyncAsync()
+            }
+        }
+    }
+
+    fun toggleTask(taskId: Long) {
+        viewModelScope.launch {
+            repository.toggleTask(taskId)
+            NotificationHelper.postOrUpdateNotification(app)
+            syncManager.requestSyncAsync()
+        }
+    }
+
+    fun updateTaskTitle(taskId: Long, newTitle: String) {
+        viewModelScope.launch {
+            if (repository.updateTaskTitle(taskId, newTitle)) {
+                NotificationHelper.postOrUpdateNotification(app)
+                syncManager.requestSyncAsync()
+            }
+        }
+    }
+
+    fun moveTaskUp(taskId: Long) {
+        viewModelScope.launch {
+            if (repository.moveTaskUp(taskId)) {
+                NotificationHelper.postOrUpdateNotification(app)
+                syncManager.requestSyncAsync()
+            }
+        }
+    }
+
+    fun moveTaskDown(taskId: Long) {
+        viewModelScope.launch {
+            if (repository.moveTaskDown(taskId)) {
+                NotificationHelper.postOrUpdateNotification(app)
+                syncManager.requestSyncAsync()
+            }
+        }
+    }
+
+    fun deleteTask(taskId: Long) {
+        viewModelScope.launch {
+            repository.deleteTask(taskId)
+            NotificationHelper.postOrUpdateNotification(app)
+            syncManager.requestSyncAsync()
+        }
+    }
+
+    fun clearCompleted() {
+        viewModelScope.launch {
+            repository.clearCompleted()
+            NotificationHelper.postOrUpdateNotification(app)
+            syncManager.requestSyncAsync()
+        }
+    }
+
+    fun setPinningEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setPinningEnabled(enabled)
+            NotificationHelper.syncServiceState(app)
+        }
+    }
+
+    private fun readSystemStatus(): SystemStatus {
+        val hasNotif = NotificationHelper.hasNotificationPermission(app)
+        val powerManager = app.getSystemService(PowerManager::class.java)
+        val ignoringBattery = powerManager?.isIgnoringBatteryOptimizations(app.packageName) ?: true
+        return SystemStatus(
+            hasNotificationPermission = hasNotif,
+            isIgnoringBatteryOptimizations = ignoringBattery,
+        )
+    }
+}
