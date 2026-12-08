@@ -530,11 +530,23 @@ private fun CloudSyncCard(
                             color = TextPrimary,
                             fontSize = 14.sp,
                         )
+                        val subtitle = when (syncState) {
+                            SyncState.Syncing -> "Signing in with GitHub…"
+                            is SyncState.Error -> syncState.message
+                            else -> "Sync tasks live with PC web app"
+                        }
+                        val subtitleColor = when (syncState) {
+                            SyncState.Syncing -> PrimarySky
+                            is SyncState.Error -> AmberWarning
+                            else -> TextSecondary
+                        }
                         Text(
-                            text = "Sync tasks live with PC web app",
+                            text = subtitle,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
+                            color = subtitleColor,
                             fontSize = 12.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

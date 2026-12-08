@@ -18,6 +18,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -45,6 +46,8 @@ class CloudSyncManager(
     private var realtimeJob: Job? = null
     private var activeSocket: WebSocket? = null
     private var currentRealtimeUserId: String? = null
+    @Volatile
+    private var lastHandledAuthUri: String? = null
 
     init {
         scope.launch {
@@ -53,7 +56,9 @@ class CloudSyncManager(
                 .collect { session ->
                     if (session == null) {
                         stopRealtimeInternal()
-                        _syncState.value = SyncState.SignedOut
+                        if (_syncState.value !is SyncState.Error && _syncState.value != SyncState.Syncing) {
+                            _syncState.value = SyncState.SignedOut
+                        }
                     } else {
                         syncNow()
                         ensureRealtimeRunning()
@@ -62,16 +67,27 @@ class CloudSyncManager(
         }
     }
 
-    suspend fun createGitHubSignInUri(): Uri {
+    suspend fun createGitHubSignInUri(): Uri = withContext(Dispatchers.IO) {
         val verifier = client.generatePkceVerifier()
         repository.savePkceVerifier(verifier)
-        return client.buildGitHubAuthUri(verifier)
+        client.buildGitHubAuthUri(verifier)
     }
 
-    suspend fun handleAuthCallbackUri(uri: Uri): Result<AuthSession> {
-        return runCatching {
+    suspend fun handleAuthCallbackUri(uri: Uri): Result<AuthSession> = withContext(Dispatchers.IO) {
+        val uriString = uri.toString()
+        if (uriString == lastHandledAuthUri) {
+            val existing = repository.getAuthSession()
+            if (existing != null) return@withContext Result.success(existing)
+        }
+        lastHandledAuthUri = uriString
+        _syncState.value = SyncState.Syncing
+
+        runCatching {
+            val fragmentParams = parseFragment(uri.fragment)
             val errorDesc = uri.getQueryParameter("error_description")
                 ?: uri.getQueryParameter("error")
+                ?: fragmentParams["error_description"]
+                ?: fragmentParams["error"]
             if (!errorDesc.isNullOrBlank()) {
                 throw IllegalStateException(errorDesc)
             }
@@ -82,7 +98,6 @@ class CloudSyncManager(
                     ?: throw IllegalStateException("Missing PKCE verifier; please retry sign-in.")
                 client.exchangePkceCode(code, verifier)
             } else {
-                val fragmentParams = parseFragment(uri.fragment)
                 val accessToken = fragmentParams["access_token"]
                 val refreshToken = fragmentParams["refresh_token"]
                 val expiresIn = fragmentParams["expires_in"]?.toLongOrNull() ?: 3600L
@@ -97,7 +112,8 @@ class CloudSyncManager(
             ensureRealtimeRunning()
             session
         }.onFailure { err ->
-            _syncState.value = SyncState.Error(err.message ?: "Sign-in failed")
+            val msg = err.message?.takeIf { it.isNotBlank() } ?: err::class.java.simpleName
+            _syncState.value = SyncState.Error(msg)
         }
     }
 
@@ -123,44 +139,46 @@ class CloudSyncManager(
         }
     }
 
-    suspend fun syncNow(): Boolean = syncMutex.withLock {
-        val session = ensureValidSession() ?: return@withLock false
-        _syncState.value = SyncState.Syncing
+    suspend fun syncNow(): Boolean = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            val session = ensureValidSession() ?: return@withLock false
+            _syncState.value = SyncState.Syncing
 
-        return@withLock try {
-            // 1. Push pending local creates, edits, toggles, reorders, and deletes first.
-            val pending = repository.getPendingSyncTasks()
-            val toDelete = pending.filter { it.isDeleted }
-            val toUpsert = pending.filter { !it.isDeleted }
+            return@withLock try {
+                // 1. Push pending local creates, edits, toggles, reorders, and deletes first.
+                val pending = repository.getPendingSyncTasks()
+                val toDelete = pending.filter { it.isDeleted }
+                val toUpsert = pending.filter { !it.isDeleted }
 
-            if (toDelete.isNotEmpty()) {
-                client.deleteTasks(session.accessToken, toDelete.map { it.remoteId })
-                repository.hardDeleteSyncedTombstones(toDelete.map { it.id })
-            }
-            if (toUpsert.isNotEmpty()) {
-                client.upsertTasks(session.accessToken, session.userId, toUpsert)
-                repository.markTasksSynced(toUpsert.map { it.id })
-            }
+                if (toDelete.isNotEmpty()) {
+                    client.deleteTasks(session.accessToken, toDelete.map { it.remoteId })
+                    repository.hardDeleteSyncedTombstones(toDelete.map { it.id })
+                }
+                if (toUpsert.isNotEmpty()) {
+                    client.upsertTasks(session.accessToken, session.userId, toUpsert)
+                    repository.markTasksSynced(toUpsert.map { it.id })
+                }
 
-            // 2. Pull cloud state and reconcile into Room.
-            val cloudTasks = client.fetchAllTasks(session.accessToken)
-            val changed = repository.reconcileFromCloud(cloudTasks)
-            if (changed) {
-                NotificationHelper.postOrUpdateNotification(appContext)
-            }
+                // 2. Pull cloud state and reconcile into Room.
+                val cloudTasks = client.fetchAllTasks(session.accessToken)
+                val changed = repository.reconcileFromCloud(cloudTasks)
+                if (changed) {
+                    NotificationHelper.postOrUpdateNotification(appContext)
+                }
 
-            _syncState.value = SyncState.Live
-            true
-        } catch (authEx: SupabaseAuthException) {
-            if (authEx.statusCode == 401 || authEx.statusCode == 403) {
-                _syncState.value = SyncState.Error("Auth denied (${authEx.statusCode})")
-            } else {
-                _syncState.value = SyncState.Error(authEx.message ?: "Sync failed")
+                _syncState.value = SyncState.Live
+                true
+            } catch (authEx: SupabaseAuthException) {
+                if (authEx.statusCode == 401 || authEx.statusCode == 403) {
+                    _syncState.value = SyncState.Error("Auth denied (${authEx.statusCode})")
+                } else {
+                    _syncState.value = SyncState.Error(authEx.message ?: "Sync failed")
+                }
+                false
+            } catch (ex: Exception) {
+                _syncState.value = SyncState.Error(ex.message ?: "Offline")
+                false
             }
-            false
-        } catch (ex: Exception) {
-            _syncState.value = SyncState.Error(ex.message ?: "Offline")
-            false
         }
     }
 

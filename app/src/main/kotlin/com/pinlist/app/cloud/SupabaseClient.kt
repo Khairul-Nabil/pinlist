@@ -63,6 +63,7 @@ class SupabaseClient {
         val request = Request.Builder()
             .url("${SupabaseConfig.SUPABASE_URL}/auth/v1/token?grant_type=pkce")
             .addHeader("apikey", SupabaseConfig.SUPABASE_ANON_KEY)
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.SUPABASE_ANON_KEY}")
             .post(bodyJson.toString().toRequestBody(jsonMediaType))
             .build()
 
@@ -76,6 +77,7 @@ class SupabaseClient {
         val request = Request.Builder()
             .url("${SupabaseConfig.SUPABASE_URL}/auth/v1/token?grant_type=refresh_token")
             .addHeader("apikey", SupabaseConfig.SUPABASE_ANON_KEY)
+            .addHeader("Authorization", "Bearer ${SupabaseConfig.SUPABASE_ANON_KEY}")
             .post(bodyJson.toString().toRequestBody(jsonMediaType))
             .build()
 
