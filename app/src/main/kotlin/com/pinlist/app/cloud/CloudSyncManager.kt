@@ -48,6 +48,9 @@ class CloudSyncManager(
     private var currentRealtimeUserId: String? = null
     @Volatile
     private var lastHandledAuthUri: String? = null
+    @Volatile
+    private var syncPendingReschedule: Boolean = false
+    private var activeSyncJob: Job? = null
 
     init {
         scope.launch {
@@ -124,8 +127,13 @@ class CloudSyncManager(
     }
 
     fun requestSyncAsync() {
-        scope.launch {
-            syncNow()
+        syncPendingReschedule = true
+        if (activeSyncJob?.isActive == true) return
+        activeSyncJob = scope.launch {
+            while (syncPendingReschedule) {
+                syncPendingReschedule = false
+                syncNow()
+            }
         }
     }
 
@@ -151,19 +159,27 @@ class CloudSyncManager(
                 val toUpsert = pending.filter { !it.isDeleted }
 
                 if (toDelete.isNotEmpty()) {
+                    val deleteVersions = toDelete.map { it.id to it.updatedAt }
                     client.deleteTasks(session.accessToken, toDelete.map { it.remoteId })
-                    repository.hardDeleteSyncedTombstones(toDelete.map { it.id })
+                    repository.hardDeleteSyncedTombstonesIfUnchanged(deleteVersions)
                 }
                 if (toUpsert.isNotEmpty()) {
+                    val upsertVersions = toUpsert.map { it.id to it.updatedAt }
                     client.upsertTasks(session.accessToken, session.userId, toUpsert)
-                    repository.markTasksSynced(toUpsert.map { it.id })
+                    repository.markTasksSyncedIfUnchanged(upsertVersions)
                 }
 
-                // 2. Pull cloud state and reconcile into Room.
-                val cloudTasks = client.fetchAllTasks(session.accessToken)
-                val changed = repository.reconcileFromCloud(cloudTasks)
-                if (changed) {
-                    NotificationHelper.postOrUpdateNotification(appContext)
+                // 2. Pull cloud state and reconcile into Room only if no new local edits happened mid-flight.
+                if (repository.getPendingSyncTasks().isEmpty()) {
+                    val cloudTasks = client.fetchAllTasks(session.accessToken)
+                    if (repository.getPendingSyncTasks().isEmpty()) {
+                        val changed = repository.reconcileFromCloud(cloudTasks)
+                        if (changed) {
+                            NotificationHelper.postOrUpdateNotification(appContext)
+                        }
+                    }
+                } else {
+                    syncPendingReschedule = true
                 }
 
                 _syncState.value = SyncState.Live
@@ -275,7 +291,7 @@ class CloudSyncManager(
                             val msg = runCatching { JSONObject(text) }.getOrNull() ?: return
                             val event = msg.optString("event")
                             if (event == "postgres_changes") {
-                                scope.launch { syncNow() }
+                                requestSyncAsync()
                             } else if (event == "phx_reply") {
                                 val status = msg.optJSONObject("payload")?.optString("status")
                                 if (status == "ok" && msg.optString("topic") == "realtime:public:tasks") {

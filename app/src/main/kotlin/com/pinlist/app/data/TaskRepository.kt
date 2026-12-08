@@ -97,12 +97,12 @@ class TaskRepository(
 
     suspend fun getPendingSyncTasks(): List<TaskEntity> = taskDao.getPendingSyncTasks()
 
-    suspend fun markTasksSynced(ids: List<Long>) {
-        ids.forEach { taskDao.markSynced(it) }
+    suspend fun markTasksSyncedIfUnchanged(items: List<Pair<Long, Long>>) {
+        items.forEach { (id, updatedAt) -> taskDao.markSyncedIfUnchanged(id, updatedAt) }
     }
 
-    suspend fun hardDeleteSyncedTombstones(ids: List<Long>) {
-        ids.forEach { taskDao.hardDeleteById(it) }
+    suspend fun hardDeleteSyncedTombstonesIfUnchanged(items: List<Pair<Long, Long>>) {
+        items.forEach { (id, updatedAt) -> taskDao.hardDeleteIfUnchanged(id, updatedAt) }
     }
 
     suspend fun reconcileFromCloud(cloudTasks: List<TaskEntity>): Boolean {

@@ -151,14 +151,21 @@ fun PinListScreen(
     val haptics = LocalHapticFeedback.current
     val view = LocalView.current
 
-    var localActiveTasks by remember { mutableStateOf(uiState.activeTasks) }
+    var dragActiveTasks by remember { mutableStateOf<List<TaskEntity>?>(null) }
     var draggingTaskId by remember { mutableStateOf<Long?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var completingIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
-    LaunchedEffect(uiState.activeTasks, draggingTaskId) {
-        if (draggingTaskId == null) {
-            localActiveTasks = uiState.activeTasks
+    val displayedActiveTasks = if (draggingTaskId != null && dragActiveTasks != null) {
+        dragActiveTasks!!
+    } else {
+        uiState.activeTasks
+    }
+
+    LaunchedEffect(uiState.activeTasks) {
+        if (completingIds.isNotEmpty()) {
+            val activeIdSet = uiState.activeTasks.mapTo(HashSet()) { it.id }
+            completingIds = completingIds.filterTo(HashSet()) { it in activeIdSet }
         }
     }
 
@@ -189,7 +196,6 @@ fun PinListScreen(
         coroutineScope.launch {
             delay(280L)
             onToggleTask(task.id)
-            completingIds = completingIds - task.id
         }
     }
 
@@ -276,19 +282,19 @@ fun PinListScreen(
                 )
             }
 
-            if (localActiveTasks.isEmpty() && uiState.completedTasks.isEmpty()) {
+            if (displayedActiveTasks.isEmpty() && uiState.completedTasks.isEmpty()) {
                 item(key = "empty_state") {
                     EmptyChecklistCard()
                 }
             }
 
-            if (localActiveTasks.isNotEmpty()) {
+            if (displayedActiveTasks.isNotEmpty()) {
                 item(key = "active_header") {
-                    SectionHeader(title = "ACTIVE (${localActiveTasks.size})")
+                    SectionHeader(title = "ACTIVE (${displayedActiveTasks.size})")
                 }
 
                 itemsIndexed(
-                    items = localActiveTasks,
+                    items = displayedActiveTasks,
                     key = { _, task -> "task_${task.id}" },
                 ) { index, task ->
                     val isDragging = draggingTaskId == task.id
@@ -313,6 +319,7 @@ fun PinListScreen(
                         .let { base ->
                             if (isDragging) base
                             else base.animateItem(
+                                fadeOutSpec = null,
                                 placementSpec = spring(
                                     dampingRatio = Spring.DampingRatioNoBouncy,
                                     stiffness = Spring.StiffnessMediumLow,
@@ -322,6 +329,7 @@ fun PinListScreen(
                         .pointerInput(task.id) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = {
+                                    dragActiveTasks = uiState.activeTasks
                                     draggingTaskId = task.id
                                     dragOffsetY = 0f
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -330,6 +338,7 @@ fun PinListScreen(
                                     change.consume()
                                     dragOffsetY += dragAmount.y
 
+                                    val currentList = dragActiveTasks ?: return@detectDragGesturesAfterLongPress
                                     val visibleItems = listState.layoutInfo.visibleItemsInfo
                                     val draggedItem = visibleItems.firstOrNull {
                                         it.key == "task_${task.id}"
@@ -347,14 +356,14 @@ fun PinListScreen(
                                         val targetId = (targetItem.key as String)
                                             .removePrefix("task_")
                                             .toLongOrNull()
-                                        val fromIndex = localActiveTasks.indexOfFirst { it.id == task.id }
+                                        val fromIndex = currentList.indexOfFirst { it.id == task.id }
                                         val toIndex = if (targetId != null) {
-                                            localActiveTasks.indexOfFirst { it.id == targetId }
+                                            currentList.indexOfFirst { it.id == targetId }
                                         } else {
                                             -1
                                         }
                                         if (fromIndex != -1 && toIndex != -1 && fromIndex != toIndex) {
-                                            localActiveTasks = localActiveTasks.toMutableList().apply {
+                                            dragActiveTasks = currentList.toMutableList().apply {
                                                 add(toIndex, removeAt(fromIndex))
                                             }
                                             dragOffsetY -= (targetItem.offset - draggedItem.offset).toFloat()
@@ -373,15 +382,18 @@ fun PinListScreen(
                                     }
                                 },
                                 onDragEnd = {
-                                    val finalIds = localActiveTasks.map { it.id }
+                                    val finalIds = dragActiveTasks?.map { it.id }
                                     draggingTaskId = null
                                     dragOffsetY = 0f
-                                    onReorderTasks(finalIds)
+                                    dragActiveTasks = null
+                                    if (finalIds != null) {
+                                        onReorderTasks(finalIds)
+                                    }
                                 },
                                 onDragCancel = {
                                     draggingTaskId = null
                                     dragOffsetY = 0f
-                                    localActiveTasks = uiState.activeTasks
+                                    dragActiveTasks = null
                                 },
                             )
                         }
@@ -393,7 +405,7 @@ fun PinListScreen(
                         isDragging = isDragging,
                         shadowElevation = elevation,
                         canMoveUp = index > 0,
-                        canMoveDown = index < localActiveTasks.lastIndex,
+                        canMoveDown = index < displayedActiveTasks.lastIndex,
                         onToggle = { triggerFluidToggle(task) },
                         onEdit = { editingTask = task },
                         onMoveUp = { onMoveTaskUp(task.id) },
@@ -407,6 +419,12 @@ fun PinListScreen(
                 item(key = "completed_header") {
                     Row(
                         modifier = Modifier
+                            .animateItem(
+                                placementSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                            )
                             .fillMaxWidth()
                             .padding(top = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,

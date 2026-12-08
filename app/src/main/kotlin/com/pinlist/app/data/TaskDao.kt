@@ -58,8 +58,11 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE pendingSync = 0 AND isDeleted = 0")
     suspend fun getAllSyncedNonPending(): List<TaskEntity>
 
-    @Query("UPDATE tasks SET pendingSync = 0 WHERE id = :id")
-    suspend fun markSynced(id: Long)
+    @Query("UPDATE tasks SET pendingSync = 0 WHERE id = :id AND updatedAt = :expectedUpdatedAt")
+    suspend fun markSyncedIfUnchanged(id: Long, expectedUpdatedAt: Long)
+
+    @Query("DELETE FROM tasks WHERE id = :id AND updatedAt = :expectedUpdatedAt")
+    suspend fun hardDeleteIfUnchanged(id: Long, expectedUpdatedAt: Long)
 
     @Query("DELETE FROM tasks WHERE id = :id")
     suspend fun hardDeleteById(id: Long)
