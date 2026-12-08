@@ -102,7 +102,6 @@ fun PinListScreen(
     onMoveTaskUp: (Long) -> Unit,
     onMoveTaskDown: (Long) -> Unit,
     onDeleteTask: (Long) -> Unit,
-    onClearCompleted: () -> Unit,
     onTogglePinning: (Boolean) -> Unit,
     onSignInWithGitHub: () -> Unit,
     onSignOut: () -> Unit,
@@ -215,10 +214,7 @@ fun PinListScreen(
 
             if (uiState.activeTasks.isNotEmpty()) {
                 item(key = "active_header") {
-                    SectionHeader(
-                        title = "ACTIVE (${uiState.activeTasks.size})",
-                        trailing = "Tap text to edit",
-                    )
+                    SectionHeader(title = "ACTIVE (${uiState.activeTasks.size})")
                 }
 
                 itemsIndexed(
@@ -246,7 +242,6 @@ fun PinListScreen(
                             .fillMaxWidth()
                             .padding(top = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Row(
                             modifier = Modifier
@@ -268,17 +263,6 @@ fun PinListScreen(
                                 contentDescription = if (isCompletedExpanded) "Collapse completed" else "Expand completed",
                                 tint = TextMuted,
                                 modifier = Modifier.size(16.dp),
-                            )
-                        }
-                        TextButton(
-                            onClick = onClearCompleted,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        ) {
-                            Text(
-                                text = "Clear done",
-                                color = PrimarySky,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
                             )
                         }
                     }
@@ -740,7 +724,7 @@ private fun TaskComposerCard(
                 modifier = Modifier.weight(1f),
                 placeholder = {
                     Text(
-                        text = "Add a task to pin…",
+                        text = "Add new To-Do",
                         color = TextMuted,
                     )
                 },
@@ -778,27 +762,17 @@ private fun TaskComposerCard(
 }
 
 @Composable
-private fun SectionHeader(
-    title: String,
-    trailing: String,
-) {
+private fun SectionHeader(title: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelSmall,
             color = TextMuted,
-        )
-        Text(
-            text = trailing,
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextMuted,
-            fontSize = 11.sp,
         )
     }
 }

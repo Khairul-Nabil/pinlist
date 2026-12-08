@@ -248,18 +248,6 @@ export function App() {
     }
   }
 
-  async function handleClearCompleted() {
-    const ids = completedTasks.map((t) => t.id);
-    if (ids.length === 0) return;
-
-    setTasks((prev) => prev.filter((t) => !t.is_completed));
-    const { error } = await supabase.from('tasks').delete().in('id', ids);
-    if (error) {
-      setErrorMsg(error.message);
-      fetchTasks();
-    }
-  }
-
   if (authLoading) {
     return (
       <main className="app-shell">
@@ -368,7 +356,7 @@ export function App() {
           type="text"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder="Add a task to pin…"
+          placeholder="Add new To-Do"
         />
         <button type="submit" className="btn-add" disabled={!draft.trim()} aria-label="Add task">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
@@ -393,7 +381,6 @@ export function App() {
         <>
           <div className="section-header">
             <span>Active ({activeTasks.length})</span>
-            <span className="section-note">Click text to edit</span>
           </div>
           <div className="task-list">
             {activeTasks.map((task, idx) => (
@@ -480,9 +467,6 @@ export function App() {
                   <path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
                 )}
               </svg>
-            </button>
-            <button type="button" className="btn-clear" onClick={handleClearCompleted}>
-              Clear done
             </button>
           </div>
           {completedExpanded && (

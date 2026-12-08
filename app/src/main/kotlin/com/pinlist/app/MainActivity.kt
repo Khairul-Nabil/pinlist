@@ -115,7 +115,6 @@ class MainActivity : ComponentActivity() {
                     onMoveTaskUp = viewModel::moveTaskUp,
                     onMoveTaskDown = viewModel::moveTaskDown,
                     onDeleteTask = viewModel::deleteTask,
-                    onClearCompleted = viewModel::clearCompleted,
                     onTogglePinning = viewModel::setPinningEnabled,
                     onSignInWithGitHub = {
                         coroutineScope.launch {
