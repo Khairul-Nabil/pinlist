@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
 import type { TaskRow } from './types';
@@ -19,6 +19,21 @@ function GitHubIcon({ size = 18 }: { size?: number }) {
   );
 }
 
+function SyncIcon({ spinning }: { spinning: boolean }) {
+  return (
+    <svg
+      className={spinning ? 'spin' : undefined}
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z" />
+    </svg>
+  );
+}
+
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -27,9 +42,14 @@ export function App() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState('');
   const [liveStatus, setLiveStatus] = useState<'connecting' | 'live' | 'offline'>('connecting');
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [completedExpanded, setCompletedExpanded] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const fetchTasks = useCallback(async () => {
+    setIsSyncing(true);
     const { data, error } = await supabase
       .from('tasks')
       .select('id,user_id,title,is_completed,sort_order,created_at,updated_at')
@@ -37,6 +57,7 @@ export function App() {
       .order('sort_order', { ascending: true })
       .order('created_at', { ascending: false });
 
+    setIsSyncing(false);
     if (error) {
       setErrorMsg(error.message);
       return;
@@ -60,6 +81,17 @@ export function App() {
       listener.subscription.unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function handleOutsideClick(e: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [menuOpen]);
 
   useEffect(() => {
     if (!session) {
@@ -108,6 +140,7 @@ export function App() {
   }
 
   async function handleSignOut() {
+    setMenuOpen(false);
     await supabase.auth.signOut();
   }
 
@@ -264,6 +297,8 @@ export function App() {
     );
   }
 
+  const syncClass = isSyncing ? 'syncing' : liveStatus === 'live' ? 'live' : '';
+
   return (
     <main className="app-shell">
       <header className="header">
@@ -271,22 +306,57 @@ export function App() {
           <div className="brand-icon">
             <PinIcon />
           </div>
-          <div>
-            <h1 className="brand-title">PinList</h1>
-            <p className="brand-subtitle">
-              {activeTasks.length === 0 && completedTasks.length === 0
-                ? 'Ready to pin tasks'
-                : `${activeTasks.length} active · ${completedTasks.length} done`}
-            </p>
-          </div>
+          <h1 className="brand-title">PinList</h1>
         </div>
 
-        <div className="account-pill">
-          <span className={`status-dot ${liveStatus === 'live' ? 'live' : ''}`} />
-          <span>@{githubUsername}</span>
-          <button type="button" className="btn-ghost" onClick={handleSignOut}>
-            Sign out
+        <div className="header-actions" ref={menuRef}>
+          <button
+            type="button"
+            className={`header-icon-btn ${syncClass}`}
+            onClick={fetchTasks}
+            aria-label="Sync now"
+            title="Sync now"
+          >
+            <SyncIcon spinning={isSyncing} />
           </button>
+
+          <button
+            type="button"
+            className="header-icon-btn"
+            onClick={() => setMenuOpen((prev) => !prev)}
+            aria-label="Menu"
+            aria-expanded={menuOpen}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z" />
+            </svg>
+          </button>
+
+          {menuOpen && (
+            <div className="menu-dropdown" role="menu">
+              <div className="menu-account-row">
+                <GitHubIcon size={20} />
+                <div className="menu-account-meta">
+                  <div className="menu-username">@{githubUsername}</div>
+                  <div className="menu-status-line">
+                    <span className={`status-dot ${liveStatus === 'live' ? 'live' : ''}`} />
+                    <span>
+                      {isSyncing
+                        ? 'Syncing…'
+                        : liveStatus === 'live'
+                          ? 'Live sync'
+                          : liveStatus === 'offline'
+                            ? 'Offline'
+                            : 'Connecting…'}
+                    </span>
+                  </div>
+                </div>
+                <button type="button" className="btn-signout" onClick={handleSignOut}>
+                  Sign out
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </header>
 
@@ -396,53 +466,69 @@ export function App() {
       {completedTasks.length > 0 && (
         <>
           <div className="section-header" style={{ marginTop: 22 }}>
-            <span>Completed ({completedTasks.length})</span>
+            <button
+              type="button"
+              className="completed-toggle"
+              onClick={() => setCompletedExpanded((prev) => !prev)}
+              aria-expanded={completedExpanded}
+            >
+              <span>Completed ({completedTasks.length})</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                {completedExpanded ? (
+                  <path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z" />
+                ) : (
+                  <path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                )}
+              </svg>
+            </button>
             <button type="button" className="btn-clear" onClick={handleClearCompleted}>
               Clear done
             </button>
           </div>
-          <div className="task-list">
-            {completedTasks.map((task) => (
-              <div key={task.id} className="task-card">
-                <button
-                  type="button"
-                  className="checkbox-btn checked"
-                  onClick={() => handleToggle(task)}
-                  aria-label={`Uncheck ${task.title}`}
-                >
-                  ✓
-                </button>
-                <div className="task-body" onClick={() => startEdit(task)}>
-                  {editingId === task.id ? (
-                    <input
-                      className="edit-input"
-                      autoFocus
-                      value={editingText}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => setEditingText(e.target.value)}
-                      onBlur={() => saveEdit(task)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') saveEdit(task);
-                        if (e.key === 'Escape') setEditingId(null);
-                      }}
-                    />
-                  ) : (
-                    <p className="task-title completed">{task.title}</p>
-                  )}
+          {completedExpanded && (
+            <div className="task-list">
+              {completedTasks.map((task) => (
+                <div key={task.id} className="task-card">
+                  <button
+                    type="button"
+                    className="checkbox-btn checked"
+                    onClick={() => handleToggle(task)}
+                    aria-label={`Uncheck ${task.title}`}
+                  >
+                    ✓
+                  </button>
+                  <div className="task-body" onClick={() => startEdit(task)}>
+                    {editingId === task.id ? (
+                      <input
+                        className="edit-input"
+                        autoFocus
+                        value={editingText}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setEditingText(e.target.value)}
+                        onBlur={() => saveEdit(task)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') saveEdit(task);
+                          if (e.key === 'Escape') setEditingId(null);
+                        }}
+                      />
+                    ) : (
+                      <p className="task-title completed">{task.title}</p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="icon-btn danger"
+                    onClick={() => handleDelete(task.id)}
+                    aria-label="Delete task"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
+                    </svg>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="icon-btn danger"
-                  onClick={() => handleDelete(task.id)}
-                  aria-label="Delete task"
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
-                  </svg>
-                </button>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </>
       )}
     </main>

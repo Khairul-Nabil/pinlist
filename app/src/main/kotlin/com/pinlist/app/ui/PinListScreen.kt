@@ -1,6 +1,12 @@
 package com.pinlist.app.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +34,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -48,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -104,6 +115,7 @@ fun PinListScreen(
 ) {
     var draftTitle by rememberSaveable { mutableStateOf("") }
     var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
+    var isCompletedExpanded by rememberSaveable { mutableStateOf(false) }
 
     fun submitDraft() {
         val trimmed = draftTitle.trim()
@@ -136,10 +148,15 @@ fun PinListScreen(
             .imePadding(),
     ) {
         HeaderBar(
-            activeCount = uiState.activeTasks.size,
-            completedCount = uiState.completedTasks.size,
             isPinningEnabled = uiState.isPinningEnabled,
+            authSession = uiState.authSession,
+            syncState = uiState.syncState,
+            updateState = uiState.updateState,
             onTogglePinning = onTogglePinning,
+            onSignInWithGitHub = onSignInWithGitHub,
+            onSignOut = onSignOut,
+            onSyncNow = onSyncNow,
+            onCheckForUpdates = onCheckForUpdates,
         )
 
         LazyColumn(
@@ -171,14 +188,6 @@ fun PinListScreen(
                 }
             }
 
-            if (uiState.systemStatus.hasNotificationPermission &&
-                uiState.systemStatus.isIgnoringBatteryOptimizations
-            ) {
-                item(key = "ready_pill") {
-                    ReadinessStatusPill(isPinningEnabled = uiState.isPinningEnabled)
-                }
-            }
-
             if (uiState.updateState !is UpdateState.Idle && uiState.updateState !is UpdateState.UpToDate) {
                 item(key = "update_banner") {
                     UpdateCard(
@@ -188,16 +197,6 @@ fun PinListScreen(
                         onRetryCheck = onCheckForUpdates,
                     )
                 }
-            }
-
-            item(key = "cloud_sync_card") {
-                CloudSyncCard(
-                    authSession = uiState.authSession,
-                    syncState = uiState.syncState,
-                    onSignInWithGitHub = onSignInWithGitHub,
-                    onSyncNow = onSyncNow,
-                    onSignOut = onSignOut,
-                )
             }
 
             item(key = "composer") {
@@ -249,11 +248,28 @@ fun PinListScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = "COMPLETED (${uiState.completedTasks.size})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted,
-                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { isCompletedExpanded = !isCompletedExpanded }
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "COMPLETED (${uiState.completedTasks.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted,
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                painter = painterResource(
+                                    id = if (isCompletedExpanded) R.drawable.ic_arrow_up else R.drawable.ic_arrow_down,
+                                ),
+                                contentDescription = if (isCompletedExpanded) "Collapse completed" else "Expand completed",
+                                tint = TextMuted,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                         TextButton(
                             onClick = onClearCompleted,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
@@ -268,33 +284,296 @@ fun PinListScreen(
                     }
                 }
 
-                itemsIndexed(
-                    items = uiState.completedTasks,
-                    key = { _, task -> "done_${task.id}" },
-                ) { _, task ->
-                    TaskRowCard(
-                        modifier = Modifier.animateItem(),
-                        task = task,
-                        canMoveUp = false,
-                        canMoveDown = false,
-                        onToggle = { onToggleTask(task.id) },
-                        onEdit = { editingTask = task },
-                        onMoveUp = {},
-                        onMoveDown = {},
-                        onDelete = { onDeleteTask(task.id) },
-                    )
+                if (isCompletedExpanded) {
+                    itemsIndexed(
+                        items = uiState.completedTasks,
+                        key = { _, task -> "done_${task.id}" },
+                    ) { _, task ->
+                        TaskRowCard(
+                            modifier = Modifier.animateItem(),
+                            task = task,
+                            canMoveUp = false,
+                            canMoveDown = false,
+                            onToggle = { onToggleTask(task.id) },
+                            onEdit = { editingTask = task },
+                            onMoveUp = {},
+                            onMoveDown = {},
+                            onDelete = { onDeleteTask(task.id) },
+                        )
+                    }
                 }
-            }
-
-            item(key = "version_footer") {
-                VersionFooter(
-                    updateState = uiState.updateState,
-                    onCheckForUpdates = onCheckForUpdates,
-                )
             }
 
             item(key = "bottom_spacer") {
                 Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeaderBar(
+    isPinningEnabled: Boolean,
+    authSession: AuthSession?,
+    syncState: SyncState,
+    updateState: UpdateState,
+    onTogglePinning: (Boolean) -> Unit,
+    onSignInWithGitHub: () -> Unit,
+    onSignOut: () -> Unit,
+    onSyncNow: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    val isSyncing = syncState == SyncState.Syncing
+    val syncTint = when {
+        authSession == null -> TextMuted
+        syncState == SyncState.Live -> EmeraldDone
+        isSyncing -> PrimarySky
+        syncState is SyncState.Error -> AmberWarning
+        else -> TextSecondary
+    }
+
+    val spinTransition = rememberInfiniteTransition(label = "sync_spin")
+    val rotation by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "sync_angle",
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PrimaryContainerDark)
+                    .border(1.dp, PrimarySky.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_pin_notification),
+                    contentDescription = null,
+                    tint = PrimarySky,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = "PinList",
+                style = MaterialTheme.typography.headlineSmall,
+                color = TextPrimary,
+            )
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(
+                onClick = {
+                    if (authSession != null) onSyncNow() else onSignInWithGitHub()
+                },
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_sync),
+                    contentDescription = if (authSession != null) "Sync now" else "Sign in to sync",
+                    tint = syncTint,
+                    modifier = Modifier
+                        .size(21.dp)
+                        .rotate(if (isSyncing) rotation else 0f),
+                )
+            }
+
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_more_vert),
+                        contentDescription = "Settings menu",
+                        tint = TextPrimary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    containerColor = SurfaceElevatedDark,
+                    border = BorderStroke(1.dp, BorderSubtle),
+                    modifier = Modifier.widthIn(min = 240.dp),
+                ) {
+                    if (authSession != null) {
+                        val statusColor = when (syncState) {
+                            SyncState.Live -> EmeraldDone
+                            SyncState.Syncing -> PrimarySky
+                            is SyncState.Error -> AmberWarning
+                            SyncState.SignedOut -> TextMuted
+                        }
+                        val statusLabel = when (syncState) {
+                            SyncState.Live -> "Live sync"
+                            SyncState.Syncing -> "Syncing…"
+                            is SyncState.Error -> syncState.message
+                            SyncState.SignedOut -> "Offline"
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_github),
+                                contentDescription = "GitHub account",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "@${authSession.githubUsername}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(statusColor),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = statusLabel,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    menuExpanded = false
+                                    onSignOut()
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            ) {
+                                Text(
+                                    text = "Sign out",
+                                    color = ErrorCoral,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                    } else {
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(
+                                        text = "Sign in with GitHub",
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    val sub = when (syncState) {
+                                        SyncState.Syncing -> "Signing in…"
+                                        is SyncState.Error -> syncState.message
+                                        else -> "Sync tasks across phone & PC"
+                                    }
+                                    Text(
+                                        text = sub,
+                                        color = if (syncState is SyncState.Error) AmberWarning else TextSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_github),
+                                    contentDescription = null,
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onSignInWithGitHub()
+                            },
+                        )
+                    }
+
+                    HorizontalDivider(color = BorderSubtle)
+
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "Pinned to shade",
+                                color = TextPrimary,
+                            )
+                        },
+                        trailingIcon = {
+                            Switch(
+                                checked = isPinningEnabled,
+                                onCheckedChange = { onTogglePinning(it) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = BackgroundDark,
+                                    checkedTrackColor = PrimarySky,
+                                    uncheckedThumbColor = TextSecondary,
+                                    uncheckedTrackColor = SurfaceDark,
+                                    uncheckedBorderColor = BorderSubtle,
+                                ),
+                            )
+                        },
+                        onClick = { onTogglePinning(!isPinningEnabled) },
+                    )
+
+                    HorizontalDivider(color = BorderSubtle)
+
+                    DropdownMenuItem(
+                        text = {
+                            val sub = when (updateState) {
+                                UpdateState.UpToDate -> "Up to date (v${BuildConfig.VERSION_NAME})"
+                                UpdateState.Checking -> "Checking…"
+                                else -> "Current: v${BuildConfig.VERSION_NAME}"
+                            }
+                            Column {
+                                Text(
+                                    text = "Check for updates",
+                                    color = TextPrimary,
+                                )
+                                Text(
+                                    text = sub,
+                                    color = TextSecondary,
+                                    fontSize = 11.sp,
+                                )
+                            }
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onCheckForUpdates()
+                        },
+                    )
+                }
             }
         }
     }
@@ -318,7 +597,7 @@ private fun EditTaskDialog(
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(task.id) {
-        focusRequester.requestFocus()
+        runCatching { focusRequester.requestFocus() }
     }
 
     AlertDialog(
@@ -392,80 +671,6 @@ private fun EditTaskDialog(
 }
 
 @Composable
-private fun HeaderBar(
-    activeCount: Int,
-    completedCount: Int,
-    isPinningEnabled: Boolean,
-    onTogglePinning: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(PrimaryContainerDark)
-                    .border(1.dp, PrimarySky.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_pin_notification),
-                    contentDescription = null,
-                    tint = PrimarySky,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-                Text(
-                    text = "PinList",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = TextPrimary,
-                )
-                Text(
-                    text = when {
-                        activeCount == 0 && completedCount == 0 -> "Ready to pin tasks"
-                        activeCount == 0 -> "All tasks completed"
-                        else -> "$activeCount active · $completedCount done"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                )
-            }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = if (isPinningEnabled) "Pinned" else "Paused",
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (isPinningEnabled) PrimarySky else TextMuted,
-                fontWeight = FontWeight.Medium,
-            )
-            Switch(
-                checked = isPinningEnabled,
-                onCheckedChange = onTogglePinning,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = BackgroundDark,
-                    checkedTrackColor = PrimarySky,
-                    uncheckedThumbColor = TextSecondary,
-                    uncheckedTrackColor = SurfaceElevatedDark,
-                    uncheckedBorderColor = BorderSubtle,
-                ),
-            )
-        }
-    }
-}
-
-@Composable
 private fun ActionBanner(
     title: String,
     description: String,
@@ -509,200 +714,6 @@ private fun ActionBanner(
                     fontWeight = FontWeight.SemiBold,
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun CloudSyncCard(
-    authSession: AuthSession?,
-    syncState: SyncState,
-    onSignInWithGitHub: () -> Unit,
-    onSyncNow: () -> Unit,
-    onSignOut: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = SurfaceDark,
-        border = BorderStroke(1.dp, BorderSubtle),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        if (authSession == null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_github),
-                        contentDescription = null,
-                        tint = TextPrimary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = "Cloud Sync",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
-                            fontSize = 14.sp,
-                        )
-                        val subtitle = when (syncState) {
-                            SyncState.Syncing -> "Signing in with GitHub…"
-                            is SyncState.Error -> syncState.message
-                            else -> "Sync tasks live with PC web app"
-                        }
-                        val subtitleColor = when (syncState) {
-                            SyncState.Syncing -> PrimarySky
-                            is SyncState.Error -> AmberWarning
-                            else -> TextSecondary
-                        }
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = subtitleColor,
-                            fontSize = 12.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                TextButton(
-                    onClick = onSignInWithGitHub,
-                    colors = ButtonDefaults.textButtonColors(
-                        containerColor = PrimaryContainerDark,
-                        contentColor = PrimarySky,
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                ) {
-                    Text(
-                        text = "Sign in",
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-        } else {
-            val statusColor = when (syncState) {
-                SyncState.Live -> EmeraldDone
-                SyncState.Syncing -> PrimarySky
-                is SyncState.Error -> AmberWarning
-                SyncState.SignedOut -> TextMuted
-            }
-            val statusText = when (syncState) {
-                SyncState.Live -> "Live sync"
-                SyncState.Syncing -> "Syncing…"
-                is SyncState.Error -> syncState.message
-                SyncState.SignedOut -> "Offline"
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_github),
-                        contentDescription = null,
-                        tint = TextPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = "@${authSession.githubUsername}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(statusColor),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = statusText,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextSecondary,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    TextButton(
-                        onClick = onSyncNow,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    ) {
-                        Text(
-                            text = "Sync",
-                            color = PrimarySky,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                    TextButton(
-                        onClick = onSignOut,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    ) {
-                        Text(
-                            text = "Sign out",
-                            color = TextMuted,
-                            fontSize = 12.sp,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReadinessStatusPill(isPinningEnabled: Boolean) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = SurfaceDark,
-        border = BorderStroke(1.dp, BorderSubtle),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(if (isPinningEnabled) EmeraldDone else TextMuted),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = if (isPinningEnabled) {
-                    "Shade checklist active · Notifications & battery unrestricted"
-                } else {
-                    "Pinning paused · Toggle Pinned above to show in shade"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
-            )
         }
     }
 }
@@ -1059,41 +1070,6 @@ private fun UpdateCard(
             }
 
             UpdateState.Idle, UpdateState.UpToDate -> Unit
-        }
-    }
-}
-
-@Composable
-private fun VersionFooter(
-    updateState: UpdateState,
-    onCheckForUpdates: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 12.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val label = when (updateState) {
-            UpdateState.UpToDate -> "PinList v${BuildConfig.VERSION_NAME} · Up to date"
-            else -> "PinList v${BuildConfig.VERSION_NAME}"
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextMuted,
-            fontSize = 12.sp,
-        )
-        TextButton(
-            onClick = onCheckForUpdates,
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-        ) {
-            Text(
-                text = "Check updates",
-                color = PrimarySky,
-                fontSize = 12.sp,
-            )
         }
     }
 }
