@@ -20,6 +20,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -32,6 +33,7 @@ import com.pinlist.app.ui.MainViewModel
 import com.pinlist.app.ui.PinListScreen
 import com.pinlist.app.ui.theme.PinListTheme
 import kotlinx.coroutines.launch
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
@@ -51,11 +53,35 @@ class MainActivity : ComponentActivity() {
             val lifecycleOwner = LocalLifecycleOwner.current
             val coroutineScope = rememberCoroutineScope()
             var requestedNotifOnce by rememberSaveable { mutableStateOf(false) }
+            var pendingInstallApk by remember { mutableStateOf<File?>(null) }
 
             val notificationPermLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission(),
             ) { _ ->
                 viewModel.refreshSystemStatusAndSync()
+            }
+
+            val installPermLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartActivityForResult(),
+            ) { _ ->
+                val apkFile = pendingInstallApk
+                if (apkFile != null && packageManager.canRequestPackageInstalls()) {
+                    pendingInstallApk = null
+                    startActivity(viewModel.buildInstallIntent(apkFile))
+                }
+            }
+
+            fun installOrRequestPermission(apkFile: File) {
+                if (packageManager.canRequestPackageInstalls()) {
+                    startActivity(viewModel.buildInstallIntent(apkFile))
+                } else {
+                    pendingInstallApk = apkFile
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName"),
+                    )
+                    installPermLauncher.launch(intent)
+                }
             }
 
             LaunchedEffect(Unit) {
@@ -99,6 +125,13 @@ class MainActivity : ComponentActivity() {
                     },
                     onSignOut = viewModel::signOut,
                     onSyncNow = viewModel::syncNow,
+                    onCheckForUpdates = viewModel::checkForUpdates,
+                    onDownloadUpdate = { info ->
+                        viewModel.downloadUpdate(info) { apkFile ->
+                            installOrRequestPermission(apkFile)
+                        }
+                    },
+                    onInstallUpdate = ::installOrRequestPermission,
                     onRequestNotificationPermission = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             val shouldShowRationale = ActivityCompat.shouldShowRequestPermissionRationale(

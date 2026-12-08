@@ -29,6 +29,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -59,11 +60,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pinlist.app.BuildConfig
 import com.pinlist.app.R
 import com.pinlist.app.cloud.SyncState
 import com.pinlist.app.data.AuthSession
 import com.pinlist.app.data.TaskEntity
-import com.pinlist.app.notification.NotificationConstants
 import com.pinlist.app.ui.theme.AmberContainer
 import com.pinlist.app.ui.theme.AmberWarning
 import com.pinlist.app.ui.theme.BackgroundDark
@@ -77,6 +78,9 @@ import com.pinlist.app.ui.theme.SurfaceElevatedDark
 import com.pinlist.app.ui.theme.TextMuted
 import com.pinlist.app.ui.theme.TextPrimary
 import com.pinlist.app.ui.theme.TextSecondary
+import com.pinlist.app.update.UpdateInfo
+import com.pinlist.app.update.UpdateState
+import java.io.File
 
 @Composable
 fun PinListScreen(
@@ -92,6 +96,9 @@ fun PinListScreen(
     onSignInWithGitHub: () -> Unit,
     onSignOut: () -> Unit,
     onSyncNow: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onDownloadUpdate: (UpdateInfo) -> Unit,
+    onInstallUpdate: (File) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onRequestBatteryUnrestricted: () -> Unit,
 ) {
@@ -172,6 +179,17 @@ fun PinListScreen(
                 }
             }
 
+            if (uiState.updateState !is UpdateState.Idle && uiState.updateState !is UpdateState.UpToDate) {
+                item(key = "update_banner") {
+                    UpdateCard(
+                        updateState = uiState.updateState,
+                        onDownload = onDownloadUpdate,
+                        onInstall = onInstallUpdate,
+                        onRetryCheck = onCheckForUpdates,
+                    )
+                }
+            }
+
             item(key = "cloud_sync_card") {
                 CloudSyncCard(
                     authSession = uiState.authSession,
@@ -200,7 +218,7 @@ fun PinListScreen(
                 item(key = "active_header") {
                     SectionHeader(
                         title = "ACTIVE (${uiState.activeTasks.size})",
-                        trailing = "Tap text to edit · Top ${NotificationConstants.MAX_SHADE_TASKS} in shade",
+                        trailing = "Tap text to edit",
                     )
                 }
 
@@ -211,7 +229,6 @@ fun PinListScreen(
                     TaskRowCard(
                         modifier = Modifier.animateItem(),
                         task = task,
-                        isInShade = uiState.isPinningEnabled && index < NotificationConstants.MAX_SHADE_TASKS,
                         canMoveUp = index > 0,
                         canMoveDown = index < uiState.activeTasks.lastIndex,
                         onToggle = { onToggleTask(task.id) },
@@ -258,7 +275,6 @@ fun PinListScreen(
                     TaskRowCard(
                         modifier = Modifier.animateItem(),
                         task = task,
-                        isInShade = false,
                         canMoveUp = false,
                         canMoveDown = false,
                         onToggle = { onToggleTask(task.id) },
@@ -268,6 +284,13 @@ fun PinListScreen(
                         onDelete = { onDeleteTask(task.id) },
                     )
                 }
+            }
+
+            item(key = "version_footer") {
+                VersionFooter(
+                    updateState = uiState.updateState,
+                    onCheckForUpdates = onCheckForUpdates,
+                )
             }
 
             item(key = "bottom_spacer") {
@@ -773,7 +796,6 @@ private fun SectionHeader(
 private fun TaskRowCard(
     modifier: Modifier = Modifier,
     task: TaskEntity,
-    isInShade: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onToggle: () -> Unit,
@@ -794,10 +816,7 @@ private fun TaskRowCard(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = SurfaceDark,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isInShade) PrimarySky.copy(alpha = 0.28f) else BorderSubtle,
-        ),
+        border = BorderStroke(1.dp, BorderSubtle),
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
@@ -847,22 +866,6 @@ private fun TaskRowCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (isInShade) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Surface(
-                        shape = RoundedCornerShape(5.dp),
-                        color = PrimaryContainerDark,
-                    ) {
-                        Text(
-                            text = "IN SHADE",
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            color = PrimarySky,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.5.sp,
-                        )
-                    }
-                }
             }
 
             if (!task.isCompleted) {
@@ -915,6 +918,182 @@ private fun TaskRowCard(
                     modifier = Modifier.size(16.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun UpdateCard(
+    updateState: UpdateState,
+    onDownload: (UpdateInfo) -> Unit,
+    onInstall: (File) -> Unit,
+    onRetryCheck: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = PrimaryContainerDark,
+        border = BorderStroke(1.dp, PrimarySky.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        when (updateState) {
+            is UpdateState.Available -> {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Update available (v${updateState.info.versionName})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = PrimarySky,
+                            fontSize = 14.sp,
+                        )
+                        if (updateState.info.notes.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = updateState.info.notes,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextPrimary.copy(alpha = 0.85f),
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    TextButton(
+                        onClick = { onDownload(updateState.info) },
+                        colors = ButtonDefaults.textButtonColors(
+                            containerColor = PrimarySky,
+                            contentColor = BackgroundDark,
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(text = "Download", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            is UpdateState.Downloading -> {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Downloading v${updateState.info.versionName}…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "${updateState.progressPercent}%",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = PrimarySky,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { updateState.progressPercent / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = PrimarySky,
+                        trackColor = SurfaceDark,
+                    )
+                }
+            }
+
+            is UpdateState.ReadyToInstall -> {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "v${updateState.info.versionName} ready to install",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = { onInstall(updateState.apkFile) },
+                        colors = ButtonDefaults.textButtonColors(
+                            containerColor = EmeraldDone,
+                            contentColor = BackgroundDark,
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(text = "Install", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            is UpdateState.Error -> {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = updateState.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = AmberWarning,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = {
+                            val info = updateState.info
+                            if (info != null) onDownload(info) else onRetryCheck()
+                        },
+                    ) {
+                        Text(text = "Retry", color = PrimarySky, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            UpdateState.Checking -> {
+                Text(
+                    text = "Checking for updates…",
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
+            }
+
+            UpdateState.Idle, UpdateState.UpToDate -> Unit
+        }
+    }
+}
+
+@Composable
+private fun VersionFooter(
+    updateState: UpdateState,
+    onCheckForUpdates: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val label = when (updateState) {
+            UpdateState.UpToDate -> "PinList v${BuildConfig.VERSION_NAME} · Up to date"
+            else -> "PinList v${BuildConfig.VERSION_NAME}"
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextMuted,
+            fontSize = 12.sp,
+        )
+        TextButton(
+            onClick = onCheckForUpdates,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+        ) {
+            Text(
+                text = "Check updates",
+                color = PrimarySky,
+                fontSize = 12.sp,
+            )
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.pinlist.app.ui
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
@@ -10,12 +11,15 @@ import com.pinlist.app.cloud.SyncState
 import com.pinlist.app.data.AuthSession
 import com.pinlist.app.data.TaskEntity
 import com.pinlist.app.notification.NotificationHelper
+import com.pinlist.app.update.UpdateInfo
+import com.pinlist.app.update.UpdateState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 
 data class SystemStatus(
     val hasNotificationPermission: Boolean = true,
@@ -29,6 +33,7 @@ data class PinListUiState(
     val systemStatus: SystemStatus = SystemStatus(),
     val authSession: AuthSession? = null,
     val syncState: SyncState = SyncState.SignedOut,
+    val updateState: UpdateState = UpdateState.Idle,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -36,9 +41,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as PinListApp
     private val repository = app.repository
     private val syncManager = app.syncManager
+    private val appUpdater = app.appUpdater
     private val systemStatusFlow = MutableStateFlow(readSystemStatus())
 
-    val uiState: StateFlow<PinListUiState> = combine(
+    private val localAndAuthFlow = combine(
         repository.allTasksFlow,
         repository.isPinningEnabledFlow,
         systemStatusFlow,
@@ -53,6 +59,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             authSession = authSession,
             syncState = syncState,
         )
+    }
+
+    val uiState: StateFlow<PinListUiState> = combine(
+        localAndAuthFlow,
+        appUpdater.updateState,
+    ) { baseState, updateState ->
+        baseState.copy(updateState = updateState)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -65,6 +78,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             NotificationHelper.syncServiceState(app)
             syncManager.syncNow()
             syncManager.ensureRealtimeRunning()
+            appUpdater.checkForUpdates(force = false)
         }
     }
 
@@ -73,8 +87,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             NotificationHelper.syncServiceState(app)
             syncManager.syncNow()
+            appUpdater.checkForUpdates(force = false)
         }
     }
+
+    fun checkForUpdates() {
+        appUpdater.checkForUpdatesAsync(force = true)
+    }
+
+    fun downloadUpdate(info: UpdateInfo, onReadyToInstall: (File) -> Unit) {
+        viewModelScope.launch {
+            val file = appUpdater.downloadUpdate(info)
+            if (file != null) {
+                onReadyToInstall(file)
+            }
+        }
+    }
+
+    fun buildInstallIntent(apkFile: File): Intent = appUpdater.buildInstallIntent(apkFile)
 
     suspend fun createGitHubSignInUri(): Uri = syncManager.createGitHubSignInUri()
 

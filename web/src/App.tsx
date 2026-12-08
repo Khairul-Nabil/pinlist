@@ -323,11 +323,11 @@ export function App() {
         <>
           <div className="section-header">
             <span>Active ({activeTasks.length})</span>
-            <span className="section-note">Click text to edit · Top 5 in shade</span>
+            <span className="section-note">Click text to edit</span>
           </div>
           <div className="task-list">
             {activeTasks.map((task, idx) => (
-              <div key={task.id} className={`task-card ${idx < 5 ? 'in-shade' : ''}`}>
+              <div key={task.id} className="task-card">
                 <button
                   type="button"
                   className="checkbox-btn"
@@ -349,10 +349,7 @@ export function App() {
                       }}
                     />
                   ) : (
-                    <>
-                      <p className="task-title">{task.title}</p>
-                      {idx < 5 && <span className="shade-badge">IN SHADE</span>}
-                    </>
+                    <p className="task-title">{task.title}</p>
                   )}
                 </div>
 

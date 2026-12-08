@@ -5,6 +5,7 @@ import com.pinlist.app.cloud.CloudSyncManager
 import com.pinlist.app.data.PinListDatabase
 import com.pinlist.app.data.PinListPreferences
 import com.pinlist.app.data.TaskRepository
+import com.pinlist.app.update.AppUpdater
 
 class PinListApp : Application() {
     val repository: TaskRepository by lazy {
@@ -15,5 +16,9 @@ class PinListApp : Application() {
 
     val syncManager: CloudSyncManager by lazy {
         CloudSyncManager(this, repository)
+    }
+
+    val appUpdater: AppUpdater by lazy {
+        AppUpdater(this)
     }
 }

@@ -4,6 +4,8 @@ object NotificationConstants {
     const val CHANNEL_ID = "pinlist_persistent_channel_v2"
     const val LEGACY_CHANNEL_ID = "pinlist_persistent_channel"
     const val NOTIFICATION_ID = 1001
+    const val UPDATE_CHANNEL_ID = "pinlist_updates_channel"
+    const val UPDATE_NOTIFICATION_ID = 1002
     const val MAX_SHADE_TASKS = 5
 
     const val ACTION_TOGGLE_TASK = "com.pinlist.app.ACTION_TOGGLE_TASK"

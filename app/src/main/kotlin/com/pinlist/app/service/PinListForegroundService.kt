@@ -17,13 +17,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class PinListForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var observerJob: Job? = null
+    private var updateCheckJob: Job? = null
     @Volatile
     private var cachedNotification: Notification? = null
 
@@ -32,6 +35,7 @@ class PinListForegroundService : Service() {
         PinNotificationBuilder.ensureChannel(this)
         observeRepositoryChanges()
         (applicationContext as PinListApp).syncManager.ensureRealtimeRunning()
+        startPeriodicUpdateChecks()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -85,8 +89,20 @@ class PinListForegroundService : Service() {
         manager?.notify(NotificationConstants.NOTIFICATION_ID, notification)
     }
 
+    private fun startPeriodicUpdateChecks() {
+        updateCheckJob?.cancel()
+        val updater = (applicationContext as PinListApp).appUpdater
+        updateCheckJob = serviceScope.launch {
+            while (isActive) {
+                updater.checkForUpdates(force = false)
+                delay(6 * 60 * 60 * 1000L)
+            }
+        }
+    }
+
     override fun onDestroy() {
         observerJob?.cancel()
+        updateCheckJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
     }
