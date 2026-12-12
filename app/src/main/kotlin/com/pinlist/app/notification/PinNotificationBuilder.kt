@@ -174,7 +174,20 @@ object PinNotificationBuilder {
         contentIntent: PendingIntent,
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.notification_expanded)
+        views.setOnClickPendingIntent(R.id.tv_expanded_header, contentIntent)
         views.setOnClickPendingIntent(R.id.tv_expanded_empty, contentIntent)
+
+        val headerText = when {
+            snapshot.activeCount == 0 && snapshot.completedCount == 0 ->
+                context.getString(R.string.app_name)
+            snapshot.activeCount == 0 ->
+                context.getString(R.string.notif_all_done_title)
+            else -> {
+                val noun = if (snapshot.activeCount == 1) "task" else "tasks"
+                "${snapshot.activeCount} active $noun"
+            }
+        }
+        views.setTextViewText(R.id.tv_expanded_header, headerText)
 
         val tasks = snapshot.activeTasks.take(NotificationConstants.MAX_REMOTE_VIEWS_TASKS)
         if (tasks.isEmpty()) {
