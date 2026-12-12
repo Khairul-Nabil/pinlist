@@ -16,9 +16,6 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE isDeleted = 0 AND isCompleted = 0 ORDER BY sortOrder ASC, createdAt DESC")
     suspend fun getActiveTasksOrdered(): List<TaskEntity>
 
-    @Query("SELECT * FROM tasks WHERE isDeleted = 0 AND isCompleted = 0 ORDER BY sortOrder ASC, createdAt DESC LIMIT :limit")
-    suspend fun getActiveTasksForShade(limit: Int = 5): List<TaskEntity>
-
     @Query("SELECT COUNT(*) FROM tasks WHERE isDeleted = 0 AND isCompleted = 0")
     suspend fun getActiveCount(): Int
 

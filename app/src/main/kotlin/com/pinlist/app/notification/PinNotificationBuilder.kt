@@ -29,14 +29,6 @@ object PinNotificationBuilder {
         val titleId: Int,
     )
 
-    private val expandedRows = listOf(
-        RowIds(R.id.task_row_1, R.id.task_checkbox_1, R.id.task_title_1),
-        RowIds(R.id.task_row_2, R.id.task_checkbox_2, R.id.task_title_2),
-        RowIds(R.id.task_row_3, R.id.task_checkbox_3, R.id.task_title_3),
-        RowIds(R.id.task_row_4, R.id.task_checkbox_4, R.id.task_title_4),
-        RowIds(R.id.task_row_5, R.id.task_checkbox_5, R.id.task_title_5),
-    )
-
     private val collapsedSingleRows = listOf(
         RowIds(R.id.collapsed_single_row_1, R.id.collapsed_single_cb_1, R.id.collapsed_single_title_1),
         RowIds(R.id.collapsed_single_row_2, R.id.collapsed_single_cb_2, R.id.collapsed_single_title_2),
@@ -182,36 +174,35 @@ object PinNotificationBuilder {
         contentIntent: PendingIntent,
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.notification_expanded)
-
-        views.setOnClickPendingIntent(R.id.expanded_header_row, contentIntent)
         views.setOnClickPendingIntent(R.id.tv_expanded_empty, contentIntent)
-        views.setOnClickPendingIntent(R.id.tv_more_tasks, contentIntent)
 
-        val headerText = when {
-            snapshot.activeCount == 0 && snapshot.completedCount == 0 ->
-                context.getString(R.string.app_name)
-            snapshot.activeCount == 0 ->
-                context.getString(R.string.notif_all_done_title)
-            else -> {
-                val noun = if (snapshot.activeCount == 1) "task" else "tasks"
-                "Pinned Checklist • ${snapshot.activeCount} active $noun"
-            }
+        val tasks = snapshot.activeTasks.take(NotificationConstants.MAX_REMOTE_VIEWS_TASKS)
+        if (tasks.isEmpty()) {
+            views.setViewVisibility(R.id.tv_expanded_empty, View.VISIBLE)
+            return views
         }
-        views.setTextViewText(R.id.tv_expanded_header, headerText)
-        views.setViewVisibility(
-            R.id.tv_expanded_empty,
-            if (snapshot.activeTasks.isEmpty()) View.VISIBLE else View.GONE,
-        )
 
-        bindTaskRows(context, views, expandedRows, snapshot.activeTasks)
+        views.setViewVisibility(R.id.tv_expanded_empty, View.GONE)
+        val primaryColor = ContextCompat.getColor(context, R.color.notif_text_primary)
+        val completedColor = ContextCompat.getColor(context, R.color.notif_text_completed)
 
-        val overflow = snapshot.activeCount - snapshot.activeTasks.size
-        if (overflow > 0) {
-            val noun = if (overflow == 1) "task" else "tasks"
-            views.setViewVisibility(R.id.tv_more_tasks, View.VISIBLE)
-            views.setTextViewText(R.id.tv_more_tasks, "+$overflow more active $noun in PinList")
-        } else {
-            views.setViewVisibility(R.id.tv_more_tasks, View.GONE)
+        tasks.forEachIndexed { index, task ->
+            val rowViews = RemoteViews(context.packageName, R.layout.notification_task_row).apply {
+                setImageViewResource(
+                    R.id.task_checkbox,
+                    if (task.isCompleted) R.drawable.ic_checkbox_checked else R.drawable.ic_checkbox_unchecked,
+                )
+                setTextViewText(R.id.task_title, formatTaskTitle(task))
+                setTextColor(
+                    R.id.task_title,
+                    if (task.isCompleted) completedColor else primaryColor,
+                )
+                setOnClickPendingIntent(
+                    R.id.task_row,
+                    buildTogglePendingIntent(context, task.id, index),
+                )
+            }
+            views.addView(R.id.expanded_tasks_container, rowViews)
         }
 
         return views

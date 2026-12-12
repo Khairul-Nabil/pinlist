@@ -27,7 +27,7 @@ object NotificationHelper {
 
     suspend fun buildCurrentNotification(context: Context): Notification {
         val app = context.applicationContext as PinListApp
-        val snapshot = app.repository.getShadeSnapshot(NotificationConstants.MAX_SHADE_TASKS)
+        val snapshot = app.repository.getShadeSnapshot()
         return PinNotificationBuilder.build(context, snapshot)
     }
 

@@ -6,7 +6,7 @@ object NotificationConstants {
     const val NOTIFICATION_ID = 1001
     const val UPDATE_CHANNEL_ID = "pinlist_updates_channel"
     const val UPDATE_NOTIFICATION_ID = 1002
-    const val MAX_SHADE_TASKS = 5
+    const val MAX_REMOTE_VIEWS_TASKS = 25
 
     const val ACTION_TOGGLE_TASK = "com.pinlist.app.ACTION_TOGGLE_TASK"
     const val ACTION_QUICK_ADD = "com.pinlist.app.ACTION_QUICK_ADD"

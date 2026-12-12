@@ -84,9 +84,9 @@ class TaskRepository(
         taskDao.markCompletedDeleted()
     }
 
-    suspend fun getShadeSnapshot(limit: Int = 5): ShadeSnapshot {
-        val activeTasks = taskDao.getActiveTasksForShade(limit)
-        val activeCount = taskDao.getActiveCount()
+    suspend fun getShadeSnapshot(): ShadeSnapshot {
+        val activeTasks = taskDao.getActiveTasksOrdered()
+        val activeCount = activeTasks.size
         val completedCount = taskDao.getCompletedCount()
         return ShadeSnapshot(
             activeTasks = activeTasks,
