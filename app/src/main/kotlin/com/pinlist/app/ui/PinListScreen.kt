@@ -68,6 +68,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -158,6 +159,8 @@ fun PinListScreen(
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var completingIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
+    val latestActiveTasks by rememberUpdatedState(uiState.activeTasks)
+    val latestOnReorderTasks by rememberUpdatedState(onReorderTasks)
     val displayedActiveTasks = dragActiveTasks ?: uiState.activeTasks
 
     LaunchedEffect(uiState.activeTasks, draggingTaskId, pendingReorderIds) {
@@ -360,7 +363,7 @@ fun PinListScreen(
                         .pointerInput(task.id) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = {
-                                    dragActiveTasks = uiState.activeTasks
+                                    dragActiveTasks = dragActiveTasks ?: latestActiveTasks
                                     pendingReorderIds = null
                                     draggingTaskId = task.id
                                     elevatedTaskId = task.id
@@ -421,7 +424,7 @@ fun PinListScreen(
                                     elevateBriefly(task.id)
                                     if (finalIds != null) {
                                         pendingReorderIds = finalIds
-                                        onReorderTasks(finalIds)
+                                        latestOnReorderTasks(finalIds)
                                     } else {
                                         dragActiveTasks = null
                                     }
@@ -447,10 +450,14 @@ fun PinListScreen(
                         onToggle = { triggerFluidToggle(task) },
                         onEdit = { editingTask = task },
                         onMoveUp = {
+                            dragActiveTasks = null
+                            pendingReorderIds = null
                             elevateBriefly(task.id)
                             onMoveTaskUp(task.id)
                         },
                         onMoveDown = {
+                            dragActiveTasks = null
+                            pendingReorderIds = null
                             elevateBriefly(task.id)
                             onMoveTaskDown(task.id)
                         },

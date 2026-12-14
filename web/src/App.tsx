@@ -86,7 +86,9 @@ export function App() {
       return;
     }
     setErrorMsg(null);
-    setTasks((data as TaskRow[]) || []);
+    if (!dragStateRef.current?.active) {
+      setTasks((data as TaskRow[]) || []);
+    }
   }, []);
 
   useEffect(() => {
