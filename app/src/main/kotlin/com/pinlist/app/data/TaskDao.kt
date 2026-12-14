@@ -25,6 +25,9 @@ interface TaskDao {
     @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM tasks WHERE isDeleted = 0")
     suspend fun getMaxSortOrder(): Int
 
+    @Query("SELECT COALESCE(MIN(sortOrder), 0) FROM tasks WHERE isDeleted = 0 AND isCompleted = 0")
+    suspend fun getMinActiveSortOrder(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(task: TaskEntity): Long
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
 import type { TaskRow } from './types';
@@ -55,11 +55,13 @@ export function App() {
   const [completedExpanded, setCompletedExpanded] = useState(false);
   const [completingIds, setCompletingIds] = useState<Record<string, boolean>>({});
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [elevatedId, setElevatedId] = useState<string | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const menuRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const prevTopsRef = useRef<Record<string, number>>({});
   const holdTimerRef = useRef<number | null>(null);
   const dragStateRef = useRef<{
     active: boolean;
@@ -151,6 +153,30 @@ export function App() {
   const completedTasksRef = useRef<TaskRow[]>(completedTasks);
   completedTasksRef.current = completedTasks;
 
+  const activeOrderSignature = useMemo(() => activeTasks.map((t) => t.id).join(','), [activeTasks]);
+
+  useLayoutEffect(() => {
+    const newTops: Record<string, number> = {};
+    for (const task of activeTasks) {
+      const el = rowRefs.current[task.id];
+      if (!el) continue;
+      const newTop = el.getBoundingClientRect().top;
+      newTops[task.id] = newTop;
+
+      if (draggingId === task.id) continue;
+      const prevTop = prevTopsRef.current[task.id];
+      if (prevTop !== undefined && Math.abs(prevTop - newTop) > 1) {
+        const delta = prevTop - newTop;
+        el.style.transition = 'none';
+        el.style.transform = `translateY(${delta}px)`;
+        el.getBoundingClientRect();
+        el.style.transition = 'transform 220ms cubic-bezier(0.2, 0, 0, 1)';
+        el.style.transform = '';
+      }
+    }
+    prevTopsRef.current = newTops;
+  }, [activeOrderSignature, activeTasks, draggingId]);
+
   const githubUsername =
     (session?.user.user_metadata?.user_name as string | undefined) ||
     (session?.user.user_metadata?.preferred_username as string | undefined) ||
@@ -176,20 +202,20 @@ export function App() {
     const title = draft.trim();
     if (!title || !session) return;
 
-    const maxOrder = tasks.reduce((max, t) => Math.max(max, t.sort_order), -1);
+    const minOrder = activeTasks.reduce((min, t) => Math.min(min, t.sort_order), 0);
     const now = new Date().toISOString();
     const newRow: TaskRow = {
       id: crypto.randomUUID(),
       user_id: session.user.id,
       title,
       is_completed: false,
-      sort_order: maxOrder + 1,
+      sort_order: minOrder - 1,
       created_at: now,
       updated_at: now,
     };
 
     setDraft('');
-    setTasks((prev) => [...prev, newRow]);
+    setTasks((prev) => [newRow, ...prev]);
 
     const { error } = await supabase.from('tasks').insert(newRow);
     if (error) {
@@ -284,6 +310,12 @@ export function App() {
   async function moveActiveTask(index: number, delta: number) {
     const target = index + delta;
     if (target < 0 || target >= activeTasks.length) return;
+
+    const movedTask = activeTasks[index];
+    setElevatedId(movedTask.id);
+    window.setTimeout(() => {
+      setElevatedId((curr) => (curr === movedTask.id ? null : curr));
+    }, 320);
 
     const reordered = [...activeTasks];
     const [moved] = reordered.splice(index, 1);
@@ -539,6 +571,7 @@ export function App() {
           <div className="task-list">
             {activeTasks.map((task, idx) => {
               const isDragging = draggingId === task.id;
+              const isElevated = !isDragging && elevatedId === task.id;
               const isVisuallyChecked = task.is_completed || Boolean(completingIds[task.id]);
               return (
                 <div
@@ -546,7 +579,7 @@ export function App() {
                   ref={(el) => {
                     rowRefs.current[task.id] = el;
                   }}
-                  className={`task-card ${isDragging ? 'dragging' : ''}`}
+                  className={`task-card ${isDragging ? 'dragging' : isElevated ? 'elevated' : ''}`}
                   style={
                     isDragging
                       ? { transform: `translateY(${dragOffsetY}px) scale(1.02)` }

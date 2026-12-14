@@ -305,6 +305,14 @@ input {
   cursor: grabbing;
 }
 
+.task-card.elevated {
+  position: relative;
+  z-index: 15;
+  background: var(--surface-elevated);
+  border-color: rgba(56, 189, 248, 0.55);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+}
+
 .checkbox-btn {
   position: relative;
   width: 22px;

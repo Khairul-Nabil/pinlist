@@ -152,14 +152,36 @@ fun PinListScreen(
     val view = LocalView.current
 
     var dragActiveTasks by remember { mutableStateOf<List<TaskEntity>?>(null) }
+    var pendingReorderIds by remember { mutableStateOf<List<Long>?>(null) }
     var draggingTaskId by remember { mutableStateOf<Long?>(null) }
+    var elevatedTaskId by remember { mutableStateOf<Long?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var completingIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
-    val displayedActiveTasks = if (draggingTaskId != null && dragActiveTasks != null) {
-        dragActiveTasks!!
-    } else {
-        uiState.activeTasks
+    val displayedActiveTasks = dragActiveTasks ?: uiState.activeTasks
+
+    LaunchedEffect(uiState.activeTasks, draggingTaskId, pendingReorderIds) {
+        if (draggingTaskId == null && dragActiveTasks != null) {
+            val expected = pendingReorderIds
+            if (expected == null || uiState.activeTasks.map { it.id } == expected) {
+                dragActiveTasks = null
+                pendingReorderIds = null
+            } else {
+                delay(500L)
+                dragActiveTasks = null
+                pendingReorderIds = null
+            }
+        }
+    }
+
+    fun elevateBriefly(taskId: Long) {
+        elevatedTaskId = taskId
+        coroutineScope.launch {
+            delay(380L)
+            if (elevatedTaskId == taskId) {
+                elevatedTaskId = null
+            }
+        }
     }
 
     LaunchedEffect(uiState.activeTasks) {
@@ -298,19 +320,28 @@ fun PinListScreen(
                     key = { _, task -> "task_${task.id}" },
                 ) { index, task ->
                     val isDragging = draggingTaskId == task.id
+                    val isElevated = isDragging || elevatedTaskId == task.id
                     val scale by animateFloatAsState(
-                        targetValue = if (isDragging) 1.03f else 1f,
+                        targetValue = when {
+                            isDragging -> 1.03f
+                            isElevated -> 1.015f
+                            else -> 1f
+                        },
                         animationSpec = spring(stiffness = Spring.StiffnessMedium),
                         label = "drag_scale",
                     )
                     val elevation by animateDpAsState(
-                        targetValue = if (isDragging) 12.dp else 0.dp,
+                        targetValue = when {
+                            isDragging -> 12.dp
+                            isElevated -> 6.dp
+                            else -> 0.dp
+                        },
                         animationSpec = spring(stiffness = Spring.StiffnessMedium),
                         label = "drag_elevation",
                     )
 
                     val dragModifier = Modifier
-                        .zIndex(if (isDragging) 10f else 0f)
+                        .zIndex(if (isElevated) 10f else 0f)
                         .graphicsLayer {
                             translationY = if (isDragging) dragOffsetY else 0f
                             scaleX = scale
@@ -330,7 +361,9 @@ fun PinListScreen(
                             detectDragGesturesAfterLongPress(
                                 onDragStart = {
                                     dragActiveTasks = uiState.activeTasks
+                                    pendingReorderIds = null
                                     draggingTaskId = task.id
+                                    elevatedTaskId = task.id
                                     dragOffsetY = 0f
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 },
@@ -385,15 +418,20 @@ fun PinListScreen(
                                     val finalIds = dragActiveTasks?.map { it.id }
                                     draggingTaskId = null
                                     dragOffsetY = 0f
-                                    dragActiveTasks = null
+                                    elevateBriefly(task.id)
                                     if (finalIds != null) {
+                                        pendingReorderIds = finalIds
                                         onReorderTasks(finalIds)
+                                    } else {
+                                        dragActiveTasks = null
                                     }
                                 },
                                 onDragCancel = {
                                     draggingTaskId = null
                                     dragOffsetY = 0f
                                     dragActiveTasks = null
+                                    pendingReorderIds = null
+                                    elevatedTaskId = null
                                 },
                             )
                         }
@@ -402,14 +440,20 @@ fun PinListScreen(
                         modifier = dragModifier,
                         task = task,
                         visuallyChecked = task.isCompleted || task.id in completingIds,
-                        isDragging = isDragging,
+                        isDragging = isElevated,
                         shadowElevation = elevation,
                         canMoveUp = index > 0,
                         canMoveDown = index < displayedActiveTasks.lastIndex,
                         onToggle = { triggerFluidToggle(task) },
                         onEdit = { editingTask = task },
-                        onMoveUp = { onMoveTaskUp(task.id) },
-                        onMoveDown = { onMoveTaskDown(task.id) },
+                        onMoveUp = {
+                            elevateBriefly(task.id)
+                            onMoveTaskUp(task.id)
+                        },
+                        onMoveDown = {
+                            elevateBriefly(task.id)
+                            onMoveTaskDown(task.id)
+                        },
                         onDelete = { onDeleteTask(task.id) },
                     )
                 }

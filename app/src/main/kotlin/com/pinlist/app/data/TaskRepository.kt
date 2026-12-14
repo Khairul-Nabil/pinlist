@@ -45,13 +45,13 @@ class TaskRepository(
     suspend fun addTask(rawTitle: String): Long? {
         val title = rawTitle.trim()
         if (title.isEmpty()) return null
-        val nextOrder = taskDao.getMaxSortOrder() + 1
+        val topOrder = taskDao.getMinActiveSortOrder() - 1
         val now = System.currentTimeMillis()
         return taskDao.insert(
             TaskEntity(
                 title = title,
                 isCompleted = false,
-                sortOrder = nextOrder,
+                sortOrder = topOrder,
                 createdAt = now,
                 updatedAt = now,
                 pendingSync = true,
