@@ -152,27 +152,6 @@ input {
   text-overflow: ellipsis;
 }
 
-.menu-status-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--text-muted);
-}
-
-.status-dot.live {
-  background: var(--emerald);
-  box-shadow: 0 0 8px rgba(52, 211, 153, 0.6);
-}
-
 .btn-signout {
   background: transparent;
   border: none;

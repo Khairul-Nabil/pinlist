@@ -514,18 +514,6 @@ export function App() {
                 <GitHubIcon size={20} />
                 <div className="menu-account-meta">
                   <div className="menu-username">@{githubUsername}</div>
-                  <div className="menu-status-line">
-                    <span className={`status-dot ${liveStatus === 'live' ? 'live' : ''}`} />
-                    <span>
-                      {isSyncing
-                        ? 'Syncing…'
-                        : liveStatus === 'live'
-                          ? 'Live sync'
-                          : liveStatus === 'offline'
-                            ? 'Offline'
-                            : 'Connecting…'}
-                    </span>
-                  </div>
                 </div>
                 <button type="button" className="btn-signout" onClick={handleSignOut}>
                   Sign out

@@ -41,7 +41,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -641,19 +640,6 @@ private fun HeaderBar(
                     modifier = Modifier.widthIn(min = 240.dp),
                 ) {
                     if (authSession != null) {
-                        val statusColor = when (syncState) {
-                            SyncState.Live -> EmeraldDone
-                            SyncState.Syncing -> PrimarySky
-                            is SyncState.Error -> AmberWarning
-                            SyncState.SignedOut -> TextMuted
-                        }
-                        val statusLabel = when (syncState) {
-                            SyncState.Live -> "Live sync"
-                            SyncState.Syncing -> "Syncing…"
-                            is SyncState.Error -> syncState.message
-                            SyncState.SignedOut -> "Offline"
-                        }
-
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -667,33 +653,15 @@ private fun HeaderBar(
                                 modifier = Modifier.size(20.dp),
                             )
                             Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "@${authSession.githubUsername}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(statusColor),
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = statusLabel,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = TextSecondary,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
+                            Text(
+                                text = "@${authSession.githubUsername}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
                             TextButton(
                                 onClick = {
                                     menuExpanded = false
