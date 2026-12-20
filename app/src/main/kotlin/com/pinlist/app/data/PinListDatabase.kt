@@ -8,12 +8,13 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [TaskEntity::class],
-    version = 2,
+    entities = [TaskEntity::class, NoteEntity::class],
+    version = 3,
     exportSchema = false,
 )
 abstract class PinListDatabase : RoomDatabase() {
     abstract fun taskDao(): TaskDao
+    abstract fun noteDao(): NoteDao
 
     companion object {
         @Volatile
@@ -42,6 +43,32 @@ abstract class PinListDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `notes` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `remoteId` TEXT NOT NULL,
+                        `noteType` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `body` TEXT NOT NULL,
+                        `itemsJson` TEXT NOT NULL,
+                        `leftHeader` TEXT NOT NULL,
+                        `rightHeader` TEXT NOT NULL,
+                        `isPinned` INTEGER NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `pendingSync` INTEGER NOT NULL,
+                        `isDeleted` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_notes_remoteId` ON `notes` (`remoteId`)")
+            }
+        }
+
         fun getInstance(context: Context): PinListDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -49,7 +76,7 @@ abstract class PinListDatabase : RoomDatabase() {
                     PinListDatabase::class.java,
                     "pinlist.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }

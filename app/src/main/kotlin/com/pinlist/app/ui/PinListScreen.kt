@@ -102,6 +102,7 @@ import com.pinlist.app.BuildConfig
 import com.pinlist.app.R
 import com.pinlist.app.cloud.SyncState
 import com.pinlist.app.data.AuthSession
+import com.pinlist.app.data.NoteEntity
 import com.pinlist.app.data.TaskEntity
 import com.pinlist.app.ui.theme.AmberContainer
 import com.pinlist.app.ui.theme.AmberWarning
@@ -132,6 +133,9 @@ fun PinListScreen(
     onMoveTaskDown: (Long) -> Unit,
     onReorderTasks: (List<Long>) -> Unit,
     onDeleteTask: (Long) -> Unit,
+    onSaveNote: (NoteEntity) -> Unit,
+    onToggleNotePinned: (Long) -> Unit,
+    onDeleteNote: (Long) -> Unit,
     onTogglePinning: (Boolean) -> Unit,
     onSignInWithGitHub: () -> Unit,
     onSignOut: () -> Unit,
@@ -145,6 +149,7 @@ fun PinListScreen(
     var draftTitle by rememberSaveable { mutableStateOf("") }
     var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
     var isCompletedExpanded by rememberSaveable { mutableStateOf(false) }
+    var activeTab by rememberSaveable { mutableStateOf("todo") }
 
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
@@ -257,6 +262,21 @@ fun PinListScreen(
             onCheckForUpdates = onCheckForUpdates,
         )
 
+        MainTabBar(
+            activeTab = activeTab,
+            todoCount = uiState.activeTasks.size,
+            notesCount = uiState.notes.size,
+            onSelectTab = { activeTab = it },
+        )
+
+        if (activeTab == "notes") {
+            NotesTabContent(
+                notes = uiState.notes,
+                onSaveNote = onSaveNote,
+                onTogglePinned = onToggleNotePinned,
+                onDeleteNote = onDeleteNote,
+            )
+        } else {
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -529,6 +549,62 @@ fun PinListScreen(
 
             item(key = "bottom_spacer") {
                 Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+        }
+    }
+}
+
+@Composable
+private fun MainTabBar(
+    activeTab: String,
+    todoCount: Int,
+    notesCount: Int,
+    onSelectTab: (String) -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = SurfaceDark,
+        border = BorderStroke(1.dp, BorderSubtle),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(
+                Triple("todo", "To-Do", todoCount),
+                Triple("notes", "Notes", notesCount),
+            ).forEach { (key, label, count) ->
+                val selected = activeTab == key
+                Surface(
+                    onClick = { onSelectTab(key) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (selected) PrimaryContainerDark else Color.Transparent,
+                    border = if (selected) {
+                        BorderStroke(1.dp, PrimarySky.copy(alpha = 0.45f))
+                    } else {
+                        null
+                    },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (count > 0) "$label ($count)" else label,
+                            color = if (selected) PrimarySky else TextSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                    }
+                }
             }
         }
     }

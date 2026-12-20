@@ -7,3 +7,33 @@ export interface TaskRow {
   created_at: string;
   updated_at: string;
 }
+
+export type NoteType = 'checklist' | 'normal' | 'special';
+
+export interface ChecklistNoteItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface SpecialNoteRow {
+  id: string;
+  left: string;
+  right: string;
+  done: boolean;
+}
+
+export interface NoteRow {
+  id: string;
+  user_id: string;
+  note_type: NoteType;
+  title: string;
+  body: string;
+  items: ChecklistNoteItem[] | SpecialNoteRow[];
+  left_header: string;
+  right_header: string;
+  is_pinned: boolean;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}

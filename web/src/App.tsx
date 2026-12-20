@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
-import type { TaskRow } from './types';
+import type { NoteRow, TaskRow } from './types';
+import { NotesSection } from './components/NotesSection';
 
 function PinIcon({ size = 20 }: { size?: number }) {
   return (
@@ -46,6 +47,8 @@ export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [tasks, setTasks] = useState<TaskRow[]>([]);
+  const [notes, setNotes] = useState<NoteRow[]>([]);
+  const [activeTab, setActiveTab] = useState<'todo' | 'notes'>('todo');
   const [draft, setDraft] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState('');
@@ -91,6 +94,21 @@ export function App() {
     }
   }, []);
 
+  const fetchNotes = useCallback(async () => {
+    const { data, error } = await supabase
+      .from('notes')
+      .select('id,user_id,note_type,title,body,items,left_header,right_header,is_pinned,sort_order,created_at,updated_at')
+      .order('is_pinned', { ascending: false })
+      .order('sort_order', { ascending: true })
+      .order('updated_at', { ascending: false });
+
+    if (error) {
+      setErrorMsg(error.message);
+      return;
+    }
+    setNotes((data as NoteRow[]) || []);
+  }, []);
+
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       setSession(data.session);
@@ -121,10 +139,12 @@ export function App() {
   useEffect(() => {
     if (!session) {
       setTasks([]);
+      setNotes([]);
       return;
     }
 
     fetchTasks();
+    fetchNotes();
 
     const channel = supabase
       .channel('pinlist-tasks-web')
@@ -143,10 +163,59 @@ export function App() {
         else setLiveStatus('connecting');
       });
 
+    const notesChannel = supabase
+      .channel('pinlist-notes-web')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'notes' },
+        () => {
+          fetchNotes();
+        },
+      )
+      .subscribe();
+
     return () => {
       supabase.removeChannel(channel);
+      supabase.removeChannel(notesChannel);
     };
-  }, [session, fetchTasks]);
+  }, [session, fetchTasks, fetchNotes]);
+
+  async function handleSaveNote(note: NoteRow) {
+    if (!session) return;
+    const payload: NoteRow = {
+      ...note,
+      user_id: session.user.id,
+      updated_at: new Date().toISOString(),
+    };
+    setNotes((prev) => {
+      const exists = prev.some((n) => n.id === payload.id);
+      const next = exists ? prev.map((n) => (n.id === payload.id ? payload : n)) : [payload, ...prev];
+      return [...next].sort((a, b) => {
+        if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
+        if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order;
+        return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+      });
+    });
+
+    const { error } = await supabase.from('notes').upsert(payload);
+    if (error) {
+      setErrorMsg(error.message);
+      void fetchNotes();
+    }
+  }
+
+  async function handleToggleNotePinned(note: NoteRow) {
+    await handleSaveNote({ ...note, is_pinned: !note.is_pinned });
+  }
+
+  async function handleDeleteNote(noteId: string) {
+    setNotes((prev) => prev.filter((n) => n.id !== noteId));
+    const { error } = await supabase.from('notes').delete().eq('id', noteId);
+    if (error) {
+      setErrorMsg(error.message);
+      void fetchNotes();
+    }
+  }
 
   const activeTasks = useMemo(() => tasks.filter((t) => !t.is_completed), [tasks]);
   const completedTasks = useMemo(() => tasks.filter((t) => t.is_completed), [tasks]);
@@ -489,7 +558,10 @@ export function App() {
           <button
             type="button"
             className={`header-icon-btn ${syncClass}`}
-            onClick={fetchTasks}
+            onClick={() => {
+              void fetchTasks();
+              void fetchNotes();
+            }}
             aria-label="Sync now"
             title="Sync now"
           >
@@ -524,8 +596,39 @@ export function App() {
         </div>
       </header>
 
+      <div className="tab-switcher" role="tablist" aria-label="PinList Sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'todo'}
+          className={`tab-btn ${activeTab === 'todo' ? 'active' : ''}`}
+          onClick={() => setActiveTab('todo')}
+        >
+          To-Do{activeTasks.length > 0 ? ` (${activeTasks.length})` : ''}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'notes'}
+          className={`tab-btn ${activeTab === 'notes' ? 'active' : ''}`}
+          onClick={() => setActiveTab('notes')}
+        >
+          Notes{notes.length > 0 ? ` (${notes.length})` : ''}
+        </button>
+      </div>
+
       {errorMsg && <div className="error-banner">{errorMsg}</div>}
 
+      {activeTab === 'notes' ? (
+        <NotesSection
+          notes={notes}
+          userId={session.user.id}
+          onSaveNote={handleSaveNote}
+          onTogglePinned={handleToggleNotePinned}
+          onDeleteNote={handleDeleteNote}
+        />
+      ) : (
+        <>
       <form className="composer" onSubmit={handleAddTask}>
         <input
           className="composer-input"
@@ -713,6 +816,8 @@ export function App() {
               ))}
             </div>
           )}
+        </>
+      )}
         </>
       )}
     </main>

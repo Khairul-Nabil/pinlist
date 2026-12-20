@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.pinlist.app.PinListApp
 import com.pinlist.app.cloud.SyncState
 import com.pinlist.app.data.AuthSession
+import com.pinlist.app.data.NoteEntity
 import com.pinlist.app.data.TaskEntity
 import com.pinlist.app.notification.NotificationHelper
 import com.pinlist.app.update.UpdateInfo
@@ -29,6 +30,7 @@ data class SystemStatus(
 data class PinListUiState(
     val activeTasks: List<TaskEntity> = emptyList(),
     val completedTasks: List<TaskEntity> = emptyList(),
+    val notes: List<NoteEntity> = emptyList(),
     val isPinningEnabled: Boolean = true,
     val systemStatus: SystemStatus = SystemStatus(),
     val authSession: AuthSession? = null,
@@ -40,6 +42,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as PinListApp
     private val repository = app.repository
+    private val noteRepository = app.noteRepository
     private val syncManager = app.syncManager
     private val appUpdater = app.appUpdater
     private val systemStatusFlow = MutableStateFlow(readSystemStatus())
@@ -63,9 +66,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val uiState: StateFlow<PinListUiState> = combine(
         localAndAuthFlow,
+        noteRepository.allNotesFlow,
         appUpdater.updateState,
-    ) { baseState, updateState ->
-        baseState.copy(updateState = updateState)
+    ) { baseState, notes, updateState ->
+        baseState.copy(
+            notes = notes,
+            updateState = updateState,
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -197,6 +204,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.setPinningEnabled(enabled)
             NotificationHelper.syncServiceState(app)
+        }
+    }
+
+    fun saveNote(note: NoteEntity) {
+        viewModelScope.launch {
+            noteRepository.saveNote(note)
+            syncManager.requestSyncAsync()
+        }
+    }
+
+    fun toggleNotePinned(noteId: Long) {
+        viewModelScope.launch {
+            noteRepository.togglePinned(noteId)
+            syncManager.requestSyncAsync()
+        }
+    }
+
+    fun deleteNote(noteId: Long) {
+        viewModelScope.launch {
+            noteRepository.deleteNote(noteId)
+            syncManager.requestSyncAsync()
         }
     }
 

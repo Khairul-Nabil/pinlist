@@ -3,6 +3,8 @@ package com.pinlist.app.cloud
 import android.net.Uri
 import android.util.Base64
 import com.pinlist.app.data.AuthSession
+import com.pinlist.app.data.NoteEntity
+import com.pinlist.app.data.NoteTypes
 import com.pinlist.app.data.TaskEntity
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -192,6 +194,108 @@ class SupabaseClient {
             if (!response.isSuccessful) {
                 val raw = response.body?.string().orEmpty()
                 throw SupabaseAuthException(response.code, "Delete failed: $raw")
+            }
+        }
+    }
+
+    fun fetchAllNotes(accessToken: String): List<NoteEntity> {
+        val url = "${SupabaseConfig.SUPABASE_URL}/rest/v1/notes" +
+            "?select=id,note_type,title,body,items,left_header,right_header,is_pinned,sort_order,created_at,updated_at" +
+            "&order=is_pinned.desc,sort_order.asc,updated_at.desc"
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("apikey", SupabaseConfig.SUPABASE_ANON_KEY)
+            .addHeader("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw SupabaseAuthException(response.code, "Fetch notes failed: $raw")
+            }
+            val array = JSONArray(raw)
+            val result = ArrayList<NoteEntity>(array.length())
+            for (i in 0 until array.length()) {
+                val obj = array.getJSONObject(i)
+                val itemsJson = obj.optJSONArray("items")?.toString() ?: "[]"
+                result.add(
+                    NoteEntity(
+                        remoteId = obj.getString("id"),
+                        noteType = obj.optString("note_type", NoteTypes.NORMAL),
+                        title = obj.optString("title", ""),
+                        body = obj.optString("body", ""),
+                        itemsJson = itemsJson,
+                        leftHeader = obj.optString("left_header", "Topic / Item / Offer"),
+                        rightHeader = obj.optString("right_header", "Action / Time / Deadline"),
+                        isPinned = obj.optBoolean("is_pinned", false),
+                        sortOrder = obj.optInt("sort_order", i),
+                        createdAt = parseIsoMillis(obj.optString("created_at")),
+                        updatedAt = parseIsoMillis(obj.optString("updated_at")),
+                        pendingSync = false,
+                        isDeleted = false,
+                    ),
+                )
+            }
+            return result
+        }
+    }
+
+    fun upsertNotes(accessToken: String, userId: String, notes: List<NoteEntity>) {
+        if (notes.isEmpty()) return
+        val array = JSONArray()
+        for (note in notes) {
+            val itemsArray = runCatching {
+                JSONArray(note.itemsJson.ifBlank { "[]" })
+            }.getOrElse { JSONArray() }
+            array.put(
+                JSONObject().apply {
+                    put("id", note.remoteId)
+                    put("user_id", userId)
+                    put("note_type", note.noteType)
+                    put("title", note.title)
+                    put("body", note.body)
+                    put("items", itemsArray)
+                    put("left_header", note.leftHeader)
+                    put("right_header", note.rightHeader)
+                    put("is_pinned", note.isPinned)
+                    put("sort_order", note.sortOrder)
+                    put("created_at", formatIsoMillis(note.createdAt))
+                    put("updated_at", formatIsoMillis(note.updatedAt))
+                },
+            )
+        }
+
+        val request = Request.Builder()
+            .url("${SupabaseConfig.SUPABASE_URL}/rest/v1/notes")
+            .addHeader("apikey", SupabaseConfig.SUPABASE_ANON_KEY)
+            .addHeader("Authorization", "Bearer $accessToken")
+            .addHeader("Prefer", "resolution=merge-duplicates,return=minimal")
+            .post(array.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                val raw = response.body?.string().orEmpty()
+                throw SupabaseAuthException(response.code, "Upsert notes failed: $raw")
+            }
+        }
+    }
+
+    fun deleteNotes(accessToken: String, remoteIds: List<String>) {
+        if (remoteIds.isEmpty()) return
+        val inFilter = remoteIds.joinToString(",")
+        val request = Request.Builder()
+            .url("${SupabaseConfig.SUPABASE_URL}/rest/v1/notes?id=in.($inFilter)")
+            .addHeader("apikey", SupabaseConfig.SUPABASE_ANON_KEY)
+            .addHeader("Authorization", "Bearer $accessToken")
+            .delete()
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                val raw = response.body?.string().orEmpty()
+                throw SupabaseAuthException(response.code, "Delete notes failed: $raw")
             }
         }
     }

@@ -1,5 +1,10 @@
 package com.pinlist.app
 
+import com.pinlist.app.data.ChecklistNoteItem
+import com.pinlist.app.data.NoteEntity
+import com.pinlist.app.data.NoteItemsCodec
+import com.pinlist.app.data.NoteTypes
+import com.pinlist.app.data.SpecialNoteRow
 import com.pinlist.app.data.TaskEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,7 +27,34 @@ class PinListUnitTest {
 
     @Test
     fun versionConfigMatchesReleaseTarget() {
-        assertEquals(11, BuildConfig.VERSION_CODE)
-        assertEquals("1.4.6", BuildConfig.VERSION_NAME)
+        assertEquals(12, BuildConfig.VERSION_CODE)
+        assertEquals("1.5.0", BuildConfig.VERSION_NAME)
+    }
+
+    @Test
+    fun noteItemsCodecRoundTripsChecklistAndSpecialRows() {
+        val checklist = listOf(
+            ChecklistNoteItem(id = "c1", text = "Buy dates", done = false),
+            ChecklistNoteItem(id = "c2", text = "Check ad", done = true),
+        )
+        val encodedChecklist = NoteItemsCodec.encodeChecklist(checklist)
+        val decodedChecklist = NoteItemsCodec.parseChecklist(encodedChecklist)
+        assertEquals(checklist, decodedChecklist)
+
+        val special = listOf(
+            SpecialNoteRow(
+                id = "s1",
+                left = "খেজুর কম্বো সেল অফার অ্যাড",
+                right = "অফ করবো রাত ১২টায় / ২৫ তারিখ",
+                done = false,
+            ),
+        )
+        val encodedSpecial = NoteItemsCodec.encodeSpecialRows(special)
+        val decodedSpecial = NoteItemsCodec.parseSpecialRows(encodedSpecial)
+        assertEquals(special, decodedSpecial)
+
+        val note = NoteEntity(noteType = NoteTypes.SPECIAL, title = "Campaign")
+        assertTrue(note.pendingSync)
+        assertFalse(note.isDeleted)
     }
 }

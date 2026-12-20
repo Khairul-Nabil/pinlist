@@ -2,20 +2,28 @@ package com.pinlist.app
 
 import android.app.Application
 import com.pinlist.app.cloud.CloudSyncManager
+import com.pinlist.app.data.NoteRepository
 import com.pinlist.app.data.PinListDatabase
 import com.pinlist.app.data.PinListPreferences
 import com.pinlist.app.data.TaskRepository
 import com.pinlist.app.update.AppUpdater
 
 class PinListApp : Application() {
+    private val database: PinListDatabase by lazy {
+        PinListDatabase.getInstance(this)
+    }
+
     val repository: TaskRepository by lazy {
-        val db = PinListDatabase.getInstance(this)
         val prefs = PinListPreferences(this)
-        TaskRepository(db.taskDao(), prefs)
+        TaskRepository(database.taskDao(), prefs)
+    }
+
+    val noteRepository: NoteRepository by lazy {
+        NoteRepository(database.noteDao())
     }
 
     val syncManager: CloudSyncManager by lazy {
-        CloudSyncManager(this, repository)
+        CloudSyncManager(this, repository, noteRepository)
     }
 
     val appUpdater: AppUpdater by lazy {

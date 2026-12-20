@@ -1,0 +1,1252 @@
+package com.pinlist.app.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.pinlist.app.data.ChecklistNoteItem
+import com.pinlist.app.data.NoteEntity
+import com.pinlist.app.data.NoteItemsCodec
+import com.pinlist.app.data.NoteTypes
+import com.pinlist.app.data.SpecialNoteRow
+import com.pinlist.app.ui.theme.BackgroundDark
+import com.pinlist.app.ui.theme.BorderSubtle
+import com.pinlist.app.ui.theme.EmeraldDone
+import com.pinlist.app.ui.theme.ErrorCoral
+import com.pinlist.app.ui.theme.PrimaryContainerDark
+import com.pinlist.app.ui.theme.PrimarySky
+import com.pinlist.app.ui.theme.SurfaceDark
+import com.pinlist.app.ui.theme.SurfaceElevatedDark
+import com.pinlist.app.ui.theme.TextMuted
+import com.pinlist.app.ui.theme.TextPrimary
+import com.pinlist.app.ui.theme.TextSecondary
+
+@Composable
+fun NotesTabContent(
+    notes: List<NoteEntity>,
+    onSaveNote: (NoteEntity) -> Unit,
+    onTogglePinned: (Long) -> Unit,
+    onDeleteNote: (Long) -> Unit,
+) {
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showTypeChooser by remember { mutableStateOf(false) }
+    var editingNote by remember { mutableStateOf<NoteEntity?>(null) }
+
+    val filteredNotes = remember(notes, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            notes
+        } else {
+            notes.filter { note ->
+                note.title.lowercase().contains(q) ||
+                    note.body.lowercase().contains(q) ||
+                    note.leftHeader.lowercase().contains(q) ||
+                    note.rightHeader.lowercase().contains(q) ||
+                    note.itemsJson.lowercase().contains(q)
+            }
+        }
+    }
+
+    if (showTypeChooser) {
+        NoteTypeChooserDialog(
+            onDismiss = { showTypeChooser = false },
+            onSelect = { noteType ->
+                showTypeChooser = false
+                editingNote = createBlankNote(noteType, nextSortOrder = notes.size)
+            },
+        )
+    }
+
+    editingNote?.let { target ->
+        NoteEditorDialog(
+            initialNote = target,
+            onDismiss = { editingNote = null },
+            onSave = { updated ->
+                onSaveNote(updated)
+                editingNote = null
+            },
+            onDelete = if (target.id > 0L) {
+                {
+                    onDeleteNote(target.id)
+                    editingNote = null
+                }
+            } else {
+                null
+            },
+        )
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "notes_toolbar") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    placeholder = {
+                        Text(
+                            text = "Search notes...",
+                            color = TextMuted,
+                            fontSize = 14.sp,
+                        )
+                    },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            Text(
+                                text = "×",
+                                color = TextSecondary,
+                                fontSize = 18.sp,
+                                modifier = Modifier
+                                    .clickable { searchQuery = "" }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PrimarySky,
+                        unfocusedBorderColor = BorderSubtle,
+                        focusedContainerColor = SurfaceDark,
+                        unfocusedContainerColor = SurfaceDark,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        cursorColor = PrimarySky,
+                    ),
+                )
+
+                Surface(
+                    onClick = { showTypeChooser = true },
+                    shape = RoundedCornerShape(12.dp),
+                    color = PrimaryContainerDark,
+                    border = BorderStroke(1.dp, PrimarySky.copy(alpha = 0.55f)),
+                ) {
+                    Text(
+                        text = "+ New",
+                        color = PrimarySky,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 15.dp),
+                    )
+                }
+            }
+        }
+
+        if (filteredNotes.isEmpty()) {
+            item(key = "notes_empty") {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = SurfaceDark,
+                    border = BorderStroke(1.dp, BorderSubtle),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = if (searchQuery.isBlank()) "No notes yet" else "No matching notes",
+                            color = TextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (searchQuery.isBlank()) {
+                                "Tap + New to create a Checklist, Normal, or 2-column Special Note."
+                            } else {
+                                "Try a different keyword or clear your search."
+                            },
+                            color = TextSecondary,
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
+            }
+        } else {
+            items(filteredNotes, key = { "${it.id}_${it.remoteId}" }) { note ->
+                NoteCard(
+                    note = note,
+                    onClick = { editingNote = note },
+                    onTogglePinned = { onTogglePinned(note.id) },
+                    onDelete = { onDeleteNote(note.id) },
+                    onQuickUpdate = onSaveNote,
+                )
+            }
+        }
+
+        item(key = "notes_bottom_spacer") {
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+private fun createBlankNote(noteType: String, nextSortOrder: Int): NoteEntity {
+    val initialItemsJson = when (noteType) {
+        NoteTypes.CHECKLIST -> NoteItemsCodec.encodeChecklist(listOf(ChecklistNoteItem(text = "")))
+        NoteTypes.SPECIAL -> NoteItemsCodec.encodeSpecialRows(listOf(SpecialNoteRow()))
+        else -> "[]"
+    }
+    return NoteEntity(
+        noteType = noteType,
+        itemsJson = initialItemsJson,
+        sortOrder = nextSortOrder,
+    )
+}
+
+@Composable
+private fun NoteTypeChooserDialog(
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceElevatedDark,
+        titleContentColor = TextPrimary,
+        title = {
+            Text(
+                text = "New Note",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 18.sp,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                NoteTypeOptionCard(
+                    title = "Checklist Note",
+                    subtitle = "Interactive tasks with checkboxes inside the app.",
+                    badge = "CHECKLIST",
+                    accent = EmeraldDone,
+                    onClick = { onSelect(NoteTypes.CHECKLIST) },
+                )
+                NoteTypeOptionCard(
+                    title = "Normal Note",
+                    subtitle = "Clean title and freeform multi-line text.",
+                    badge = "NOTE",
+                    accent = PrimarySky,
+                    onClick = { onSelect(NoteTypes.NORMAL) },
+                )
+                NoteTypeOptionCard(
+                    title = "Special Note (Column Style)",
+                    subtitle = "Side-by-side two-column khata layout with crisp vertical divider.",
+                    badge = "SPECIAL",
+                    accent = PrimarySky,
+                    onClick = { onSelect(NoteTypes.SPECIAL) },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = TextSecondary)
+            }
+        },
+    )
+}
+
+@Composable
+private fun NoteTypeOptionCard(
+    title: String,
+    subtitle: String,
+    badge: String,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = SurfaceDark,
+        border = BorderStroke(1.dp, BorderSubtle),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = badge,
+                    color = accent,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .background(accent.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+                Text(
+                    text = title,
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Text(
+                text = subtitle,
+                color = TextSecondary,
+                fontSize = 12.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NoteCard(
+    note: NoteEntity,
+    onClick: () -> Unit,
+    onTogglePinned: () -> Unit,
+    onDelete: () -> Unit,
+    onQuickUpdate: (NoteEntity) -> Unit,
+) {
+    val badgeText = when (note.noteType) {
+        NoteTypes.CHECKLIST -> "CHECKLIST"
+        NoteTypes.SPECIAL -> "SPECIAL"
+        else -> "NOTE"
+    }
+    val badgeColor = when (note.noteType) {
+        NoteTypes.CHECKLIST -> EmeraldDone
+        NoteTypes.SPECIAL -> PrimarySky
+        else -> TextSecondary
+    }
+
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = if (note.isPinned) SurfaceElevatedDark else SurfaceDark,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (note.isPinned) PrimarySky.copy(alpha = 0.45f) else BorderSubtle,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = badgeText,
+                    color = badgeColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .background(badgeColor.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+                Text(
+                    text = note.title.ifBlank { "Untitled" },
+                    color = if (note.title.isBlank()) TextMuted else TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = if (note.isPinned) "Pinned" else "Pin",
+                    color = if (note.isPinned) PrimarySky else TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            if (note.isPinned) PrimaryContainerDark else Color.Transparent,
+                        )
+                        .clickable(onClick = onTogglePinned)
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                )
+                Text(
+                    text = "×",
+                    color = TextMuted,
+                    fontSize = 17.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onDelete)
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                )
+            }
+
+            when (note.noteType) {
+                NoteTypes.CHECKLIST -> {
+                    val items = remember(note.itemsJson) { NoteItemsCodec.parseChecklist(note.itemsJson) }
+                    val visible = items.take(4)
+                    if (visible.isEmpty()) {
+                        Text("Empty checklist", color = TextMuted, fontSize = 13.sp)
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            visible.forEach { item ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val updatedItems = items.map {
+                                                if (it.id == item.id) it.copy(done = !it.done) else it
+                                            }
+                                            onQuickUpdate(
+                                                note.copy(itemsJson = NoteItemsCodec.encodeChecklist(updatedItems)),
+                                            )
+                                        }
+                                        .padding(vertical = 2.dp),
+                                ) {
+                                    NoteMiniCheckbox(checked = item.done)
+                                    Text(
+                                        text = item.text.ifBlank { "Empty item" },
+                                        color = if (item.done) TextMuted else TextSecondary,
+                                        textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (items.size > 4) {
+                                Text(
+                                    text = "+${items.size - 4} more",
+                                    color = TextMuted,
+                                    fontSize = 11.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                NoteTypes.SPECIAL -> {
+                    val rows = remember(note.itemsJson) { NoteItemsCodec.parseSpecialRows(note.itemsJson) }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = BackgroundDark,
+                        border = BorderStroke(1.dp, BorderSubtle),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
+                                    .background(SurfaceElevatedDark.copy(alpha = 0.65f)),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = note.leftHeader,
+                                    color = TextMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .fillMaxHeight()
+                                        .background(BorderSubtle),
+                                )
+                                Text(
+                                    text = note.rightHeader,
+                                    color = TextMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                                )
+                            }
+                            val visibleRows = rows.take(4)
+                            visibleRows.forEach { row ->
+                                HorizontalDivider(color = BorderSubtle.copy(alpha = 0.7f), thickness = 1.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(IntrinsicSize.Min)
+                                        .clickable {
+                                            val updatedRows = rows.map {
+                                                if (it.id == row.id) it.copy(done = !it.done) else it
+                                            }
+                                            onQuickUpdate(
+                                                note.copy(itemsJson = NoteItemsCodec.encodeSpecialRows(updatedRows)),
+                                            )
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = row.left.ifBlank { "—" },
+                                        color = if (row.done) TextMuted else TextPrimary,
+                                        textDecoration = if (row.done) TextDecoration.LineThrough else TextDecoration.None,
+                                        fontSize = 12.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(horizontal = 9.dp, vertical = 7.dp),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .width(1.dp)
+                                            .fillMaxHeight()
+                                            .background(BorderSubtle),
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(horizontal = 9.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = row.right.ifBlank { "—" },
+                                            color = if (row.done) TextMuted else TextSecondary,
+                                            textDecoration = if (row.done) TextDecoration.LineThrough else TextDecoration.None,
+                                            fontSize = 12.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (row.done) {
+                                            Text(
+                                                text = "✓",
+                                                color = EmeraldDone,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (rows.size > 4) {
+                                HorizontalDivider(color = BorderSubtle.copy(alpha = 0.7f), thickness = 1.dp)
+                                Text(
+                                    text = "+${rows.size - 4} more rows",
+                                    color = TextMuted,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    Text(
+                        text = note.body.ifBlank { "Empty note" },
+                        color = if (note.body.isBlank()) TextMuted else TextSecondary,
+                        fontSize = 13.sp,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteMiniCheckbox(checked: Boolean, onClick: (() -> Unit)? = null) {
+    val boxModifier = Modifier
+        .size(18.dp)
+        .clip(RoundedCornerShape(5.dp))
+        .background(if (checked) EmeraldDone.copy(alpha = 0.2f) else Color.Transparent)
+        .border(
+            width = 1.5.dp,
+            color = if (checked) EmeraldDone else TextMuted,
+            shape = RoundedCornerShape(5.dp),
+        )
+        .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+
+    Box(
+        modifier = boxModifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        if (checked) {
+            Text(
+                text = "✓",
+                color = EmeraldDone,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NoteEditorDialog(
+    initialNote: NoteEntity,
+    onDismiss: () -> Unit,
+    onSave: (NoteEntity) -> Unit,
+    onDelete: (() -> Unit)?,
+) {
+    var title by remember { mutableStateOf(initialNote.title) }
+    var body by remember { mutableStateOf(initialNote.body) }
+    var isPinned by remember { mutableStateOf(initialNote.isPinned) }
+    var leftHeader by remember { mutableStateOf(initialNote.leftHeader) }
+    var rightHeader by remember { mutableStateOf(initialNote.rightHeader) }
+    var checklistItems by remember {
+        mutableStateOf(
+            NoteItemsCodec.parseChecklist(initialNote.itemsJson)
+                .ifEmpty { listOf(ChecklistNoteItem()) },
+        )
+    }
+    var specialRows by remember {
+        mutableStateOf(
+            NoteItemsCodec.parseSpecialRows(initialNote.itemsJson)
+                .ifEmpty { listOf(SpecialNoteRow()) },
+        )
+    }
+
+    var focusRowId by remember { mutableStateOf<String?>(null) }
+    var focusChecklistId by remember { mutableStateOf<String?>(null) }
+    var draftChecklistText by remember { mutableStateOf("") }
+
+    fun buildUpdatedNote(): NoteEntity {
+        val cleanedChecklist = checklistItems.filter { it.text.isNotBlank() || checklistItems.size == 1 }
+        val cleanedSpecial = specialRows.filter {
+            it.left.isNotBlank() || it.right.isNotBlank() || specialRows.size == 1
+        }
+        val itemsJson = when (initialNote.noteType) {
+            NoteTypes.CHECKLIST -> NoteItemsCodec.encodeChecklist(cleanedChecklist)
+            NoteTypes.SPECIAL -> NoteItemsCodec.encodeSpecialRows(cleanedSpecial)
+            else -> "[]"
+        }
+        return initialNote.copy(
+            title = title.trim(),
+            body = body,
+            itemsJson = itemsJson,
+            leftHeader = leftHeader.ifBlank { "Topic / Item / Offer" },
+            rightHeader = rightHeader.ifBlank { "Action / Time / Deadline" },
+            isPinned = isPinned,
+        )
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding(),
+            color = BackgroundDark,
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Editor Top Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(SurfaceDark)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Close", color = TextSecondary, fontSize = 14.sp)
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = if (isPinned) "Pinned" else "Pin",
+                        color = if (isPinned) PrimarySky else TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isPinned) PrimaryContainerDark else SurfaceElevatedDark)
+                            .clickable { isPinned = !isPinned }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                    if (onDelete != null) {
+                        TextButton(
+                            onClick = onDelete,
+                            colors = ButtonDefaults.textButtonColors(contentColor = ErrorCoral),
+                        ) {
+                            Text("Delete", fontSize = 13.sp)
+                        }
+                    }
+                    Surface(
+                        onClick = { onSave(buildUpdatedNote()) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = PrimaryContainerDark,
+                        border = BorderStroke(1.dp, PrimarySky.copy(alpha = 0.6f)),
+                    ) {
+                        Text(
+                            text = "Save",
+                            color = PrimarySky,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        )
+                    }
+                }
+                HorizontalDivider(color = BorderSubtle, thickness = 1.dp)
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    // Title input
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        if (title.isEmpty()) {
+                            Text(
+                                text = "Title",
+                                color = TextMuted,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        BasicTextField(
+                            value = title,
+                            onValueChange = { title = it },
+                            textStyle = TextStyle(
+                                color = TextPrimary,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            cursorBrush = SolidColor(PrimarySky),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    when (initialNote.noteType) {
+                        NoteTypes.NORMAL -> {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = SurfaceDark,
+                                border = BorderStroke(1.dp, BorderSubtle),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                ) {
+                                    if (body.isEmpty()) {
+                                        Text(
+                                            text = "Write your note...",
+                                            color = TextMuted,
+                                            fontSize = 15.sp,
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = body,
+                                        onValueChange = { body = it },
+                                        textStyle = TextStyle(
+                                            color = TextPrimary,
+                                            fontSize = 15.sp,
+                                            lineHeight = 22.sp,
+                                        ),
+                                        cursorBrush = SolidColor(PrimarySky),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(340.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        NoteTypes.CHECKLIST -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                checklistItems.forEachIndexed { index, item ->
+                                    val requester = remember(item.id) { FocusRequester() }
+                                    LaunchedEffect(focusChecklistId) {
+                                        if (focusChecklistId == item.id) {
+                                            requester.requestFocus()
+                                            focusChecklistId = null
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = SurfaceDark,
+                                        border = BorderStroke(1.dp, BorderSubtle),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            NoteMiniCheckbox(
+                                                checked = item.done,
+                                                onClick = {
+                                                    checklistItems = checklistItems.map {
+                                                        if (it.id == item.id) it.copy(done = !it.done) else it
+                                                    }
+                                                },
+                                            )
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                if (item.text.isEmpty()) {
+                                                    Text("List item...", color = TextMuted, fontSize = 14.sp)
+                                                }
+                                                BasicTextField(
+                                                    value = item.text,
+                                                    onValueChange = { newText ->
+                                                        checklistItems = checklistItems.map {
+                                                            if (it.id == item.id) it.copy(text = newText) else it
+                                                        }
+                                                    },
+                                                    singleLine = true,
+                                                    textStyle = TextStyle(
+                                                        color = if (item.done) TextMuted else TextPrimary,
+                                                        fontSize = 14.sp,
+                                                        textDecoration = if (item.done) {
+                                                            TextDecoration.LineThrough
+                                                        } else {
+                                                            TextDecoration.None
+                                                        },
+                                                    ),
+                                                    cursorBrush = SolidColor(PrimarySky),
+                                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                                    keyboardActions = KeyboardActions(
+                                                        onNext = {
+                                                            val added = ChecklistNoteItem()
+                                                            val next = checklistItems.toMutableList()
+                                                            next.add(index + 1, added)
+                                                            checklistItems = next
+                                                            focusChecklistId = added.id
+                                                        },
+                                                    ),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .focusRequester(requester),
+                                                )
+                                            }
+                                            Text(
+                                                text = "×",
+                                                color = TextMuted,
+                                                fontSize = 18.sp,
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        val filtered = checklistItems.filterNot { it.id == item.id }
+                                                        checklistItems = filtered.ifEmpty { listOf(ChecklistNoteItem()) }
+                                                    }
+                                                    .padding(horizontal = 4.dp),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    OutlinedTextField(
+                                        value = draftChecklistText,
+                                        onValueChange = { draftChecklistText = it },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true,
+                                        placeholder = {
+                                            Text("Add checklist item...", color = TextMuted, fontSize = 13.sp)
+                                        },
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                        keyboardActions = KeyboardActions(
+                                            onDone = {
+                                                val trimmed = draftChecklistText.trim()
+                                                if (trimmed.isNotEmpty()) {
+                                                    checklistItems = checklistItems + ChecklistNoteItem(text = trimmed)
+                                                    draftChecklistText = ""
+                                                }
+                                            },
+                                        ),
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = PrimarySky,
+                                            unfocusedBorderColor = BorderSubtle,
+                                            focusedContainerColor = SurfaceDark,
+                                            unfocusedContainerColor = SurfaceDark,
+                                            focusedTextColor = TextPrimary,
+                                            unfocusedTextColor = TextPrimary,
+                                            cursorColor = PrimarySky,
+                                        ),
+                                    )
+                                    Surface(
+                                        onClick = {
+                                            val added = ChecklistNoteItem(text = draftChecklistText.trim())
+                                            checklistItems = checklistItems + added
+                                            draftChecklistText = ""
+                                            if (added.text.isEmpty()) {
+                                                focusChecklistId = added.id
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = SurfaceElevatedDark,
+                                        border = BorderStroke(1.dp, BorderSubtle),
+                                    ) {
+                                        Text(
+                                            text = "+ Add",
+                                            color = PrimarySky,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        NoteTypes.SPECIAL -> {
+                            SpecialNoteLedgerEditor(
+                                leftHeader = leftHeader,
+                                rightHeader = rightHeader,
+                                rows = specialRows,
+                                focusRowId = focusRowId,
+                                onClearFocusRequest = { focusRowId = null },
+                                onLeftHeaderChange = { leftHeader = it },
+                                onRightHeaderChange = { rightHeader = it },
+                                onRowsChange = { specialRows = it },
+                                onAddRowAndFocus = {
+                                    val newRow = SpecialNoteRow()
+                                    specialRows = specialRows + newRow
+                                    focusRowId = newRow.id
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpecialNoteLedgerEditor(
+    leftHeader: String,
+    rightHeader: String,
+    rows: List<SpecialNoteRow>,
+    focusRowId: String?,
+    onClearFocusRequest: () -> Unit,
+    onLeftHeaderChange: (String) -> Unit,
+    onRightHeaderChange: (String) -> Unit,
+    onRowsChange: (List<SpecialNoteRow>) -> Unit,
+    onAddRowAndFocus: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = SurfaceDark,
+            border = BorderStroke(1.dp, BorderSubtle),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Editable Column Headers with crisp center vertical divider
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .background(SurfaceElevatedDark),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Spacer(modifier = Modifier.width(28.dp))
+                    BasicTextField(
+                        value = leftHeader,
+                        onValueChange = onLeftHeaderChange,
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = PrimarySky,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        cursorBrush = SolidColor(PrimarySky),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .fillMaxHeight()
+                            .background(PrimarySky.copy(alpha = 0.45f)),
+                    )
+                    BasicTextField(
+                        value = rightHeader,
+                        onValueChange = onRightHeaderChange,
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = PrimarySky,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        cursorBrush = SolidColor(PrimarySky),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                    )
+                    Spacer(modifier = Modifier.width(26.dp))
+                }
+
+                // Paired Rows
+                rows.forEachIndexed { index, row ->
+                    val leftFocus = remember(row.id) { FocusRequester() }
+                    val rightFocus = remember(row.id) { FocusRequester() }
+                    var rowMenuOpen by remember(row.id) { mutableStateOf(false) }
+
+                    LaunchedEffect(focusRowId) {
+                        if (focusRowId == row.id) {
+                            leftFocus.requestFocus()
+                            onClearFocusRequest()
+                        }
+                    }
+
+                    HorizontalDivider(color = BorderSubtle, thickness = 1.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(28.dp)
+                                .fillMaxHeight()
+                                .clickable {
+                                    onRowsChange(
+                                        rows.map { if (it.id == row.id) it.copy(done = !it.done) else it },
+                                    )
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            NoteMiniCheckbox(checked = row.done)
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                        ) {
+                            if (row.left.isEmpty()) {
+                                Text("Item / Offer...", color = TextMuted, fontSize = 13.sp)
+                            }
+                            BasicTextField(
+                                value = row.left,
+                                onValueChange = { updated ->
+                                    onRowsChange(
+                                        rows.map { if (it.id == row.id) it.copy(left = updated) else it },
+                                    )
+                                },
+                                textStyle = TextStyle(
+                                    color = if (row.done) TextMuted else TextPrimary,
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
+                                    textDecoration = if (row.done) {
+                                        TextDecoration.LineThrough
+                                    } else {
+                                        TextDecoration.None
+                                    },
+                                ),
+                                cursorBrush = SolidColor(PrimarySky),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                keyboardActions = KeyboardActions(
+                                    onNext = { rightFocus.requestFocus() },
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(leftFocus),
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .background(BorderSubtle),
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                        ) {
+                            if (row.right.isEmpty()) {
+                                Text("Action / Time...", color = TextMuted, fontSize = 13.sp)
+                            }
+                            BasicTextField(
+                                value = row.right,
+                                onValueChange = { updated ->
+                                    onRowsChange(
+                                        rows.map { if (it.id == row.id) it.copy(right = updated) else it },
+                                    )
+                                },
+                                textStyle = TextStyle(
+                                    color = if (row.done) TextMuted else TextSecondary,
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
+                                    textDecoration = if (row.done) {
+                                        TextDecoration.LineThrough
+                                    } else {
+                                        TextDecoration.None
+                                    },
+                                ),
+                                cursorBrush = SolidColor(PrimarySky),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                keyboardActions = KeyboardActions(
+                                    onNext = {
+                                        if (index == rows.lastIndex) {
+                                            onAddRowAndFocus()
+                                        }
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(rightFocus),
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .width(26.dp)
+                                .fillMaxHeight()
+                                .clickable { rowMenuOpen = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "⋮",
+                                color = TextMuted,
+                                fontSize = 15.sp,
+                            )
+                            DropdownMenu(
+                                expanded = rowMenuOpen,
+                                onDismissRequest = { rowMenuOpen = false },
+                                containerColor = SurfaceElevatedDark,
+                            ) {
+                                if (index > 0) {
+                                    DropdownMenuItem(
+                                        text = { Text("Move up", color = TextPrimary, fontSize = 13.sp) },
+                                        onClick = {
+                                            rowMenuOpen = false
+                                            val copy = rows.toMutableList()
+                                            val moved = copy.removeAt(index)
+                                            copy.add(index - 1, moved)
+                                            onRowsChange(copy)
+                                        },
+                                    )
+                                }
+                                if (index < rows.lastIndex) {
+                                    DropdownMenuItem(
+                                        text = { Text("Move down", color = TextPrimary, fontSize = 13.sp) },
+                                        onClick = {
+                                            rowMenuOpen = false
+                                            val copy = rows.toMutableList()
+                                            val moved = copy.removeAt(index)
+                                            copy.add(index + 1, moved)
+                                            onRowsChange(copy)
+                                        },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Delete row", color = ErrorCoral, fontSize = 13.sp) },
+                                    onClick = {
+                                        rowMenuOpen = false
+                                        val remaining = rows.filterNot { it.id == row.id }
+                                        onRowsChange(remaining.ifEmpty { listOf(SpecialNoteRow()) })
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Surface(
+            onClick = onAddRowAndFocus,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+            color = SurfaceElevatedDark,
+            border = BorderStroke(1.dp, BorderSubtle),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "+ Add Row",
+                    color = PrimarySky,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}

@@ -3,6 +3,7 @@ package com.pinlist.app.cloud
 import android.content.Context
 import android.net.Uri
 import com.pinlist.app.data.AuthSession
+import com.pinlist.app.data.NoteRepository
 import com.pinlist.app.data.TaskRepository
 import com.pinlist.app.notification.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +36,7 @@ sealed interface SyncState {
 class CloudSyncManager(
     private val appContext: Context,
     private val repository: TaskRepository,
+    private val noteRepository: NoteRepository,
     private val client: SupabaseClient = SupabaseClient(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -182,6 +184,32 @@ class CloudSyncManager(
                     syncPendingReschedule = true
                 }
 
+                // 3. Push pending local notes.
+                val pendingNotes = noteRepository.getPendingSyncNotes()
+                val notesToDelete = pendingNotes.filter { it.isDeleted }
+                val notesToUpsert = pendingNotes.filter { !it.isDeleted }
+
+                if (notesToDelete.isNotEmpty()) {
+                    val deleteVersions = notesToDelete.map { it.id to it.updatedAt }
+                    client.deleteNotes(session.accessToken, notesToDelete.map { it.remoteId })
+                    noteRepository.hardDeleteSyncedTombstonesIfUnchanged(deleteVersions)
+                }
+                if (notesToUpsert.isNotEmpty()) {
+                    val upsertVersions = notesToUpsert.map { it.id to it.updatedAt }
+                    client.upsertNotes(session.accessToken, session.userId, notesToUpsert)
+                    noteRepository.markNotesSyncedIfUnchanged(upsertVersions)
+                }
+
+                // 4. Pull cloud notes and reconcile into Room.
+                if (noteRepository.getPendingSyncNotes().isEmpty()) {
+                    val cloudNotes = client.fetchAllNotes(session.accessToken)
+                    if (noteRepository.getPendingSyncNotes().isEmpty()) {
+                        noteRepository.reconcileFromCloud(cloudNotes)
+                    }
+                } else {
+                    syncPendingReschedule = true
+                }
+
                 _syncState.value = SyncState.Live
                 true
             } catch (authEx: SupabaseAuthException) {
@@ -241,35 +269,8 @@ class CloudSyncManager(
                     object : WebSocketListener() {
                         override fun onOpen(webSocket: WebSocket, response: Response) {
                             backoffMs = 2_000L
-                            val joinMsg = JSONObject().apply {
-                                put("topic", "realtime:public:tasks")
-                                put("event", "phx_join")
-                                put(
-                                    "payload",
-                                    JSONObject().apply {
-                                        put(
-                                            "config",
-                                            JSONObject().apply {
-                                                put("broadcast", JSONObject().put("self", false))
-                                                put("presence", JSONObject().put("key", ""))
-                                                put(
-                                                    "postgres_changes",
-                                                    JSONArray().put(
-                                                        JSONObject().apply {
-                                                            put("event", "*")
-                                                            put("schema", "public")
-                                                            put("table", "tasks")
-                                                        },
-                                                    ),
-                                                )
-                                            },
-                                        )
-                                        put("access_token", session.accessToken)
-                                    },
-                                )
-                                put("ref", "1")
-                            }
-                            webSocket.send(joinMsg.toString())
+                            webSocket.send(buildJoinMessage("realtime:public:tasks", "tasks", session.accessToken, "1"))
+                            webSocket.send(buildJoinMessage("realtime:public:notes", "notes", session.accessToken, "2"))
 
                             heartbeatJob = scope.launch {
                                 while (isActive) {
@@ -334,14 +335,47 @@ class CloudSyncManager(
         activeSocket = null
     }
 
+    private fun buildJoinMessage(topic: String, table: String, accessToken: String, ref: String): String {
+        return JSONObject().apply {
+            put("topic", topic)
+            put("event", "phx_join")
+            put(
+                "payload",
+                JSONObject().apply {
+                    put(
+                        "config",
+                        JSONObject().apply {
+                            put("broadcast", JSONObject().put("self", false))
+                            put("presence", JSONObject().put("key", ""))
+                            put(
+                                "postgres_changes",
+                                JSONArray().put(
+                                    JSONObject().apply {
+                                        put("event", "*")
+                                        put("schema", "public")
+                                        put("table", table)
+                                    },
+                                ),
+                            )
+                        },
+                    )
+                    put("access_token", accessToken)
+                },
+            )
+            put("ref", ref)
+        }.toString()
+    }
+
     private fun sendAccessTokenToActiveSocket(accessToken: String) {
-        val msg = JSONObject().apply {
-            put("topic", "realtime:public:tasks")
-            put("event", "access_token")
-            put("payload", JSONObject().put("access_token", accessToken))
-            put("ref", "token_refresh")
+        listOf("realtime:public:tasks", "realtime:public:notes").forEach { topic ->
+            val msg = JSONObject().apply {
+                put("topic", topic)
+                put("event", "access_token")
+                put("payload", JSONObject().put("access_token", accessToken))
+                put("ref", "token_refresh")
+            }
+            activeSocket?.send(msg.toString())
         }
-        activeSocket?.send(msg.toString())
     }
 
     private fun parseFragment(fragment: String?): Map<String, String> {

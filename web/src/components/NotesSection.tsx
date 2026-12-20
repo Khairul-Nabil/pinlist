@@ -1,0 +1,685 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ChecklistNoteItem, NoteRow, NoteType, SpecialNoteRow } from '../types';
+
+function makeId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function CheckMarkSvg() {
+  return (
+    <svg className="check-svg" viewBox="0 0 24 24" aria-hidden="true">
+      <path className="check-path" d="M4.5 12.5 9.5 17.5 19.5 6.5" />
+    </svg>
+  );
+}
+
+interface NotesSectionProps {
+  notes: NoteRow[];
+  userId: string;
+  onSaveNote: (note: NoteRow) => Promise<void>;
+  onTogglePinned: (note: NoteRow) => Promise<void>;
+  onDeleteNote: (noteId: string) => Promise<void>;
+}
+
+export function NotesSection({
+  notes,
+  userId,
+  onSaveNote,
+  onTogglePinned,
+  onDeleteNote,
+}: NotesSectionProps) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [chooserOpen, setChooserOpen] = useState(false);
+  const [editingNote, setEditingNote] = useState<NoteRow | null>(null);
+  const [isNewNote, setIsNewNote] = useState(false);
+
+  const filteredNotes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return notes;
+    return notes.filter((note) => {
+      const itemsText = Array.isArray(note.items) ? JSON.stringify(note.items).toLowerCase() : '';
+      return (
+        note.title.toLowerCase().includes(q) ||
+        note.body.toLowerCase().includes(q) ||
+        note.left_header.toLowerCase().includes(q) ||
+        note.right_header.toLowerCase().includes(q) ||
+        itemsText.includes(q)
+      );
+    });
+  }, [notes, searchQuery]);
+
+  function openNewNote(noteType: NoteType) {
+    setChooserOpen(false);
+    const now = new Date().toISOString();
+    const initialItems =
+      noteType === 'checklist'
+        ? [{ id: makeId(), text: '', done: false }]
+        : noteType === 'special'
+          ? [{ id: makeId(), left: '', right: '', done: false }]
+          : [];
+    setIsNewNote(true);
+    setEditingNote({
+      id: makeId(),
+      user_id: userId,
+      note_type: noteType,
+      title: '',
+      body: '',
+      items: initialItems,
+      left_header: 'Topic / Item / Offer',
+      right_header: 'Action / Time / Deadline',
+      is_pinned: false,
+      sort_order: notes.length,
+      created_at: now,
+      updated_at: now,
+    });
+  }
+
+  function openExistingNote(note: NoteRow) {
+    setIsNewNote(false);
+    setEditingNote(note);
+  }
+
+  return (
+    <div className="notes-wrap">
+      <div className="notes-toolbar">
+        <div className="notes-search-box">
+          <input
+            type="text"
+            className="notes-search-input"
+            placeholder="Search notes..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              className="notes-search-clear"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+            >
+              ×
+            </button>
+          )}
+        </div>
+        <button type="button" className="add-btn" onClick={() => setChooserOpen(true)}>
+          + New
+        </button>
+      </div>
+
+      {filteredNotes.length === 0 ? (
+        <div className="empty-card">
+          <p style={{ margin: 0, fontWeight: 600 }}>
+            {searchQuery.trim() ? 'No matching notes' : 'No notes yet'}
+          </p>
+          <p style={{ margin: '6px 0 0', color: 'var(--text-secondary)', fontSize: 13 }}>
+            {searchQuery.trim()
+              ? 'Try another keyword or clear your search.'
+              : 'Click + New to create a Checklist, Normal, or 2-column Special Note.'}
+          </p>
+        </div>
+      ) : (
+        <div className="notes-list">
+          {filteredNotes.map((note) => {
+            const badgeLabel =
+              note.note_type === 'checklist'
+                ? 'CHECKLIST'
+                : note.note_type === 'special'
+                  ? 'SPECIAL'
+                  : 'NOTE';
+            return (
+              <div
+                key={note.id}
+                className={`note-card ${note.is_pinned ? 'pinned' : ''}`}
+                onClick={() => openExistingNote(note)}
+              >
+                <div className="note-card-header">
+                  <span className={`note-badge ${note.note_type}`}>{badgeLabel}</span>
+                  <h3 className={`note-card-title ${note.title ? '' : 'muted'}`}>
+                    {note.title || 'Untitled'}
+                  </h3>
+                  <button
+                    type="button"
+                    className={`note-pin-btn ${note.is_pinned ? 'active' : ''}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void onTogglePinned(note);
+                    }}
+                  >
+                    {note.is_pinned ? 'Pinned' : 'Pin'}
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn danger"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void onDeleteNote(note.id);
+                    }}
+                    aria-label="Delete note"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
+                    </svg>
+                  </button>
+                </div>
+
+                {note.note_type === 'checklist' && (
+                  <div className="note-checklist-preview">
+                    {((note.items || []) as ChecklistNoteItem[]).slice(0, 4).map((item) => (
+                      <div
+                        key={item.id}
+                        className="note-checklist-preview-row"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const nextItems = ((note.items || []) as ChecklistNoteItem[]).map((it) =>
+                            it.id === item.id ? { ...it, done: !it.done } : it,
+                          );
+                          void onSaveNote({
+                            ...note,
+                            items: nextItems,
+                            updated_at: new Date().toISOString(),
+                          });
+                        }}
+                      >
+                        <span className={`mini-checkbox ${item.done ? 'checked' : ''}`}>
+                          {item.done && <CheckMarkSvg />}
+                        </span>
+                        <span className={`note-preview-item-text ${item.done ? 'done' : ''}`}>
+                          {item.text || 'Empty item'}
+                        </span>
+                      </div>
+                    ))}
+                    {Array.isArray(note.items) && note.items.length > 4 && (
+                      <span className="note-more-hint">+{note.items.length - 4} more</span>
+                    )}
+                    {(!note.items || note.items.length === 0) && (
+                      <span className="note-more-hint">Empty checklist</span>
+                    )}
+                  </div>
+                )}
+
+                {note.note_type === 'special' && (
+                  <div className="ledger-preview">
+                    <div className="ledger-preview-header">
+                      <div className="ledger-cell header">{note.left_header}</div>
+                      <div className="ledger-cell header">{note.right_header}</div>
+                    </div>
+                    {((note.items || []) as SpecialNoteRow[]).slice(0, 4).map((row) => (
+                      <div
+                        key={row.id}
+                        className={`ledger-preview-row ${row.done ? 'done' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const nextRows = ((note.items || []) as SpecialNoteRow[]).map((r) =>
+                            r.id === row.id ? { ...r, done: !r.done } : r,
+                          );
+                          void onSaveNote({
+                            ...note,
+                            items: nextRows,
+                            updated_at: new Date().toISOString(),
+                          });
+                        }}
+                      >
+                        <div className="ledger-cell">{row.left || '—'}</div>
+                        <div className="ledger-cell ledger-cell-right">
+                          <span>{row.right || '—'}</span>
+                          {row.done && <span className="ledger-done-mark">✓</span>}
+                        </div>
+                      </div>
+                    ))}
+                    {Array.isArray(note.items) && note.items.length > 4 && (
+                      <div className="ledger-more">+{note.items.length - 4} more rows</div>
+                    )}
+                  </div>
+                )}
+
+                {note.note_type === 'normal' && (
+                  <p className={`note-body-preview ${note.body ? '' : 'muted'}`}>
+                    {note.body || 'Empty note'}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {chooserOpen && (
+        <div className="modal-backdrop" onClick={() => setChooserOpen(false)}>
+          <div className="modal-card chooser-modal" onClick={(e) => e.stopPropagation()}>
+            <h2 className="modal-title">New Note</h2>
+            <div className="chooser-list">
+              <button
+                type="button"
+                className="chooser-option"
+                onClick={() => openNewNote('checklist')}
+              >
+                <div className="chooser-option-top">
+                  <span className="note-badge checklist">CHECKLIST</span>
+                  <strong>Checklist Note</strong>
+                </div>
+                <p>Interactive tasks with checkboxes inside the app.</p>
+              </button>
+              <button
+                type="button"
+                className="chooser-option"
+                onClick={() => openNewNote('normal')}
+              >
+                <div className="chooser-option-top">
+                  <span className="note-badge normal">NOTE</span>
+                  <strong>Normal Note</strong>
+                </div>
+                <p>Clean title and freeform multi-line text.</p>
+              </button>
+              <button
+                type="button"
+                className="chooser-option"
+                onClick={() => openNewNote('special')}
+              >
+                <div className="chooser-option-top">
+                  <span className="note-badge special">SPECIAL</span>
+                  <strong>Special Note (Column Style)</strong>
+                </div>
+                <p>Side-by-side two-column khata layout with crisp vertical divider.</p>
+              </button>
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="text-btn" onClick={() => setChooserOpen(false)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editingNote && (
+        <NoteEditorModal
+          initialNote={editingNote}
+          isNew={isNewNote}
+          onClose={() => setEditingNote(null)}
+          onSave={async (updated) => {
+            await onSaveNote(updated);
+            setEditingNote(null);
+          }}
+          onDelete={
+            !isNewNote
+              ? async () => {
+                  await onDeleteNote(editingNote.id);
+                  setEditingNote(null);
+                }
+              : undefined
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+interface NoteEditorModalProps {
+  initialNote: NoteRow;
+  isNew: boolean;
+  onClose: () => void;
+  onSave: (note: NoteRow) => Promise<void>;
+  onDelete?: () => Promise<void>;
+}
+
+function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorModalProps) {
+  const [title, setTitle] = useState(initialNote.title);
+  const [body, setBody] = useState(initialNote.body);
+  const [isPinned, setIsPinned] = useState(initialNote.is_pinned);
+  const [leftHeader, setLeftHeader] = useState(initialNote.left_header || 'Topic / Item / Offer');
+  const [rightHeader, setRightHeader] = useState(
+    initialNote.right_header || 'Action / Time / Deadline',
+  );
+  const [checklistItems, setChecklistItems] = useState<ChecklistNoteItem[]>(() => {
+    const raw = (initialNote.items || []) as ChecklistNoteItem[];
+    return raw.length > 0 ? raw : [{ id: makeId(), text: '', done: false }];
+  });
+  const [specialRows, setSpecialRows] = useState<SpecialNoteRow[]>(() => {
+    const raw = (initialNote.items || []) as SpecialNoteRow[];
+    return raw.length > 0 ? raw : [{ id: makeId(), left: '', right: '', done: false }];
+  });
+  const [draftChecklistText, setDraftChecklistText] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const checklistInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const ledgerLeftRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const ledgerRightRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!pendingFocusId) return;
+    if (initialNote.note_type === 'checklist') {
+      checklistInputRefs.current[pendingFocusId]?.focus();
+    } else if (initialNote.note_type === 'special') {
+      ledgerLeftRefs.current[pendingFocusId]?.focus();
+    }
+    setPendingFocusId(null);
+  }, [pendingFocusId, initialNote.note_type, checklistItems, specialRows]);
+
+  async function handleSave() {
+    setSaving(true);
+    const cleanedChecklist = checklistItems.filter(
+      (item, idx, arr) => item.text.trim() !== '' || arr.length === 1 || idx === 0,
+    );
+    const cleanedSpecial = specialRows.filter(
+      (row, idx, arr) =>
+        row.left.trim() !== '' || row.right.trim() !== '' || arr.length === 1 || idx === 0,
+    );
+    const nextItems =
+      initialNote.note_type === 'checklist'
+        ? cleanedChecklist
+        : initialNote.note_type === 'special'
+          ? cleanedSpecial
+          : [];
+
+    await onSave({
+      ...initialNote,
+      title: title.trim(),
+      body,
+      items: nextItems,
+      left_header: leftHeader.trim() || 'Topic / Item / Offer',
+      right_header: rightHeader.trim() || 'Action / Time / Deadline',
+      is_pinned: isPinned,
+      updated_at: new Date().toISOString(),
+    });
+    setSaving(false);
+  }
+
+  function addSpecialRow() {
+    const newRow: SpecialNoteRow = { id: makeId(), left: '', right: '', done: false };
+    setSpecialRows((prev) => [...prev, newRow]);
+    setPendingFocusId(newRow.id);
+  }
+
+  function moveSpecialRow(idx: number, delta: number) {
+    const target = idx + delta;
+    if (target < 0 || target >= specialRows.length) return;
+    setSpecialRows((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(idx, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card editor-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="editor-topbar">
+          <button type="button" className="text-btn" onClick={onClose}>
+            Close
+          </button>
+          <div className="editor-topbar-actions">
+            <button
+              type="button"
+              className={`note-pin-btn ${isPinned ? 'active' : ''}`}
+              onClick={() => setIsPinned((prev) => !prev)}
+            >
+              {isPinned ? 'Pinned' : 'Pin'}
+            </button>
+            {onDelete && (
+              <button type="button" className="text-btn danger" onClick={() => void onDelete()}>
+                Delete
+              </button>
+            )}
+            <button
+              type="button"
+              className="add-btn"
+              disabled={saving}
+              onClick={() => void handleSave()}
+            >
+              {saving ? 'Saving...' : 'Save'}
+            </button>
+          </div>
+        </div>
+
+        <input
+          type="text"
+          className="editor-title-input"
+          placeholder="Title"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+
+        {initialNote.note_type === 'normal' && (
+          <textarea
+            className="editor-body-textarea"
+            placeholder="Write your note..."
+            rows={12}
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+          />
+        )}
+
+        {initialNote.note_type === 'checklist' && (
+          <div className="editor-checklist">
+            {checklistItems.map((item, idx) => (
+              <div key={item.id} className="editor-checklist-row">
+                <button
+                  type="button"
+                  className={`mini-checkbox ${item.done ? 'checked' : ''}`}
+                  onClick={() =>
+                    setChecklistItems((prev) =>
+                      prev.map((it) => (it.id === item.id ? { ...it, done: !it.done } : it)),
+                    )
+                  }
+                  aria-label="Toggle item"
+                >
+                  {item.done && <CheckMarkSvg />}
+                </button>
+                <input
+                  ref={(el) => {
+                    checklistInputRefs.current[item.id] = el;
+                  }}
+                  type="text"
+                  className={`editor-checklist-input ${item.done ? 'done' : ''}`}
+                  placeholder="List item..."
+                  value={item.text}
+                  onChange={(e) =>
+                    setChecklistItems((prev) =>
+                      prev.map((it) =>
+                        it.id === item.id ? { ...it, text: e.target.value } : it,
+                      ),
+                    )
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const created: ChecklistNoteItem = { id: makeId(), text: '', done: false };
+                      setChecklistItems((prev) => {
+                        const copy = [...prev];
+                        copy.splice(idx + 1, 0, created);
+                        return copy;
+                      });
+                      setPendingFocusId(created.id);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="icon-btn danger"
+                  onClick={() =>
+                    setChecklistItems((prev) => {
+                      const next = prev.filter((it) => it.id !== item.id);
+                      return next.length > 0 ? next : [{ id: makeId(), text: '', done: false }];
+                    })
+                  }
+                  aria-label="Remove item"
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+
+            <form
+              className="composer"
+              style={{ marginTop: 6, marginBottom: 0 }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = draftChecklistText.trim();
+                const created: ChecklistNoteItem = { id: makeId(), text: trimmed, done: false };
+                setChecklistItems((prev) => [...prev, created]);
+                setDraftChecklistText('');
+                if (!trimmed) setPendingFocusId(created.id);
+              }}
+            >
+              <input
+                type="text"
+                placeholder="Add checklist item..."
+                value={draftChecklistText}
+                onChange={(e) => setDraftChecklistText(e.target.value)}
+              />
+              <button type="submit" className="add-btn">
+                + Add
+              </button>
+            </form>
+          </div>
+        )}
+
+        {initialNote.note_type === 'special' && (
+          <div className="ledger-editor-wrap">
+            <div className="ledger-table">
+              <div className="ledger-grid-row ledger-header-row">
+                <div className="ledger-check-col" />
+                <div className="ledger-col-left">
+                  <input
+                    type="text"
+                    className="ledger-header-input"
+                    value={leftHeader}
+                    onChange={(e) => setLeftHeader(e.target.value)}
+                    placeholder="Left column header"
+                  />
+                </div>
+                <div className="ledger-col-right">
+                  <input
+                    type="text"
+                    className="ledger-header-input"
+                    value={rightHeader}
+                    onChange={(e) => setRightHeader(e.target.value)}
+                    placeholder="Right column header"
+                  />
+                </div>
+                <div className="ledger-actions-col" />
+              </div>
+
+              {specialRows.map((row, idx) => (
+                <div key={row.id} className={`ledger-grid-row ${row.done ? 'done' : ''}`}>
+                  <div className="ledger-check-col">
+                    <button
+                      type="button"
+                      className={`mini-checkbox ${row.done ? 'checked' : ''}`}
+                      onClick={() =>
+                        setSpecialRows((prev) =>
+                          prev.map((r) => (r.id === row.id ? { ...r, done: !r.done } : r)),
+                        )
+                      }
+                      aria-label="Toggle row done"
+                    >
+                      {row.done && <CheckMarkSvg />}
+                    </button>
+                  </div>
+
+                  <div className="ledger-col-left">
+                    <textarea
+                      ref={(el) => {
+                        ledgerLeftRefs.current[row.id] = el;
+                      }}
+                      rows={2}
+                      className={`ledger-cell-textarea ${row.done ? 'done' : ''}`}
+                      placeholder="Topic / Item / Offer..."
+                      value={row.left}
+                      onChange={(e) =>
+                        setSpecialRows((prev) =>
+                          prev.map((r) => (r.id === row.id ? { ...r, left: e.target.value } : r)),
+                        )
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          ledgerRightRefs.current[row.id]?.focus();
+                        }
+                      }}
+                    />
+                  </div>
+
+                  <div className="ledger-col-right">
+                    <textarea
+                      ref={(el) => {
+                        ledgerRightRefs.current[row.id] = el;
+                      }}
+                      rows={2}
+                      className={`ledger-cell-textarea right ${row.done ? 'done' : ''}`}
+                      placeholder="Action / Time / Deadline..."
+                      value={row.right}
+                      onChange={(e) =>
+                        setSpecialRows((prev) =>
+                          prev.map((r) => (r.id === row.id ? { ...r, right: e.target.value } : r)),
+                        )
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          if (idx === specialRows.length - 1) {
+                            addSpecialRow();
+                          } else {
+                            ledgerLeftRefs.current[specialRows[idx + 1].id]?.focus();
+                          }
+                        }
+                      }}
+                    />
+                  </div>
+
+                  <div className="ledger-actions-col">
+                    <button
+                      type="button"
+                      className="ledger-mini-btn"
+                      disabled={idx === 0}
+                      onClick={() => moveSpecialRow(idx, -1)}
+                      aria-label="Move row up"
+                      title="Move up"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="ledger-mini-btn"
+                      disabled={idx === specialRows.length - 1}
+                      onClick={() => moveSpecialRow(idx, 1)}
+                      aria-label="Move row down"
+                      title="Move down"
+                    >
+                      ↓
+                    </button>
+                    <button
+                      type="button"
+                      className="ledger-mini-btn danger"
+                      onClick={() =>
+                        setSpecialRows((prev) => {
+                          const next = prev.filter((r) => r.id !== row.id);
+                          return next.length > 0
+                            ? next
+                            : [{ id: makeId(), left: '', right: '', done: false }];
+                        })
+                      }
+                      aria-label="Delete row"
+                      title="Delete row"
+                    >
+                      ×
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <button type="button" className="ledger-add-row-btn" onClick={addSpecialRow}>
+              + Add Row
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

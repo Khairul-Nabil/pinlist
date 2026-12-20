@@ -116,6 +116,9 @@ class MainActivity : ComponentActivity() {
                     onMoveTaskDown = viewModel::moveTaskDown,
                     onReorderTasks = viewModel::reorderActiveTasks,
                     onDeleteTask = viewModel::deleteTask,
+                    onSaveNote = viewModel::saveNote,
+                    onToggleNotePinned = viewModel::toggleNotePinned,
+                    onDeleteNote = viewModel::deleteNote,
                     onTogglePinning = viewModel::setPinningEnabled,
                     onSignInWithGitHub = {
                         coroutineScope.launch {
