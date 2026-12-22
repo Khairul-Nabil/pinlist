@@ -7,7 +7,12 @@ class NoteRepository(private val noteDao: NoteDao) {
 
     suspend fun saveNote(note: NoteEntity): Long {
         val now = System.currentTimeMillis()
-        return if (note.id == 0L) {
+        val existingId = if (note.id != 0L) {
+            note.id
+        } else {
+            noteDao.findByRemoteId(note.remoteId)?.id ?: 0L
+        }
+        return if (existingId == 0L) {
             noteDao.insert(
                 note.copy(
                     createdAt = now,
@@ -19,12 +24,13 @@ class NoteRepository(private val noteDao: NoteDao) {
         } else {
             noteDao.update(
                 note.copy(
+                    id = existingId,
                     updatedAt = now,
                     pendingSync = true,
                     isDeleted = false,
                 ),
             )
-            note.id
+            existingId
         }
     }
 
@@ -32,8 +38,17 @@ class NoteRepository(private val noteDao: NoteDao) {
         noteDao.togglePinned(noteId)
     }
 
-    suspend fun deleteNote(noteId: Long) {
-        noteDao.markDeleted(noteId)
+    suspend fun deleteNote(noteId: Long, remoteId: String = "") {
+        val targetId = if (noteId > 0L) {
+            noteId
+        } else if (remoteId.isNotBlank()) {
+            noteDao.findByRemoteId(remoteId)?.id ?: 0L
+        } else {
+            0L
+        }
+        if (targetId > 0L) {
+            noteDao.markDeleted(targetId)
+        }
     }
 
     suspend fun getPendingSyncNotes(): List<NoteEntity> = noteDao.getPendingSyncNotes()

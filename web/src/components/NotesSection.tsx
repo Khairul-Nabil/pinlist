@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent } from 'react';
 import type { ChecklistNoteItem, NoteRow, NoteType, SpecialNoteRow } from '../types';
 
@@ -304,18 +304,15 @@ export function NotesSection({
           initialNote={editingNote}
           isNew={isNewNote}
           onClose={() => setEditingNote(null)}
+          onAutoSave={onSaveNote}
           onSave={async (updated) => {
             await onSaveNote(updated);
             setEditingNote(null);
           }}
-          onDelete={
-            !isNewNote
-              ? async () => {
-                  await onDeleteNote(editingNote.id);
-                  setEditingNote(null);
-                }
-              : undefined
-          }
+          onDelete={async () => {
+            await onDeleteNote(editingNote.id);
+            setEditingNote(null);
+          }}
         />
       )}
     </div>
@@ -326,11 +323,19 @@ interface NoteEditorModalProps {
   initialNote: NoteRow;
   isNew: boolean;
   onClose: () => void;
+  onAutoSave: (note: NoteRow) => Promise<void>;
   onSave: (note: NoteRow) => Promise<void>;
   onDelete?: () => Promise<void>;
 }
 
-function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorModalProps) {
+function NoteEditorModal({
+  initialNote,
+  isNew,
+  onClose,
+  onAutoSave,
+  onSave,
+  onDelete,
+}: NoteEditorModalProps) {
   const [title, setTitle] = useState(initialNote.title);
   const [body, setBody] = useState(initialNote.body);
   const [isPinned, setIsPinned] = useState(initialNote.is_pinned);
@@ -353,6 +358,9 @@ function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorM
   const ledgerLeftRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const ledgerRightRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
+  const [hasPersistedOnce, setHasPersistedOnce] = useState(!isNew);
+  const skipAutoSaveRef = useRef(false);
+  const isFirstRenderRef = useRef(true);
 
   useEffect(() => {
     if (!pendingFocusId) return;
@@ -364,8 +372,7 @@ function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorM
     setPendingFocusId(null);
   }, [pendingFocusId, initialNote.note_type, checklistItems, specialRows]);
 
-  async function handleSave() {
-    setSaving(true);
+  const buildUpdatedNote = useCallback((): NoteRow => {
     const cleanedChecklist = checklistItems
       .map((item) => ({ ...item, text: sanitizePastedText(item.text, true) }))
       .filter((item, idx, arr) => item.text !== '' || arr.length === 1 || idx === 0);
@@ -385,7 +392,7 @@ function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorM
           ? cleanedSpecial
           : [];
 
-    await onSave({
+    return {
       ...initialNote,
       title: sanitizePastedText(title, true),
       body: sanitizePastedText(body),
@@ -394,8 +401,87 @@ function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorM
       right_header: sanitizePastedText(rightHeader, true) || 'Action / Time / Deadline',
       is_pinned: isPinned,
       updated_at: new Date().toISOString(),
-    });
+    };
+  }, [initialNote, title, body, checklistItems, specialRows, leftHeader, rightHeader, isPinned]);
+
+  const hasMeaningfulContent = useCallback(
+    (note: NoteRow): boolean => {
+      if (note.title !== '' || note.body !== '' || note.is_pinned) return true;
+      if (note.note_type === 'checklist') {
+        return (note.items as ChecklistNoteItem[]).some((it) => it.text !== '' || it.done);
+      }
+      if (note.note_type === 'special') {
+        return (note.items as SpecialNoteRow[]).some(
+          (r) => r.left !== '' || r.right !== '' || r.done,
+        );
+      }
+      return false;
+    },
+    [],
+  );
+
+  const flushAutoSave = useCallback(() => {
+    if (skipAutoSaveRef.current) return;
+    const updated = buildUpdatedNote();
+    if (hasPersistedOnce || hasMeaningfulContent(updated)) {
+      if (!hasPersistedOnce) setHasPersistedOnce(true);
+      void onAutoSave(updated);
+    }
+  }, [buildUpdatedNote, hasPersistedOnce, hasMeaningfulContent, onAutoSave]);
+
+  const flushRef = useRef(flushAutoSave);
+  flushRef.current = flushAutoSave;
+
+  useEffect(() => {
+    if (isFirstRenderRef.current) {
+      isFirstRenderRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      flushRef.current();
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [title, body, isPinned, leftHeader, rightHeader, checklistItems, specialRows]);
+
+  useEffect(() => {
+    function handlePageHideOrUnload() {
+      flushRef.current();
+    }
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'hidden') {
+        flushRef.current();
+      }
+    }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        flushRef.current();
+        skipAutoSaveRef.current = true;
+        onClose();
+      }
+    }
+    window.addEventListener('beforeunload', handlePageHideOrUnload);
+    window.addEventListener('pagehide', handlePageHideOrUnload);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('beforeunload', handlePageHideOrUnload);
+      window.removeEventListener('pagehide', handlePageHideOrUnload);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [onClose]);
+
+  async function handleSave() {
+    skipAutoSaveRef.current = true;
+    setSaving(true);
+    await onSave(buildUpdatedNote());
     setSaving(false);
+  }
+
+  function handleDismiss() {
+    flushRef.current();
+    skipAutoSaveRef.current = true;
+    onClose();
   }
 
   function addSpecialRow() {
@@ -416,10 +502,10 @@ function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorM
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={handleDismiss}>
       <div className="modal-card editor-modal" onClick={(e) => e.stopPropagation()}>
         <div className="editor-topbar">
-          <button type="button" className="text-btn" onClick={onClose}>
+          <button type="button" className="text-btn" onClick={handleDismiss}>
             Close
           </button>
           <div className="editor-topbar-actions">
@@ -430,8 +516,15 @@ function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorM
             >
               {isPinned ? 'Pinned' : 'Pin'}
             </button>
-            {onDelete && (
-              <button type="button" className="text-btn danger" onClick={() => void onDelete()}>
+            {onDelete && hasPersistedOnce && (
+              <button
+                type="button"
+                className="text-btn danger"
+                onClick={() => {
+                  skipAutoSaveRef.current = true;
+                  void onDelete();
+                }}
+              >
                 Delete
               </button>
             )}

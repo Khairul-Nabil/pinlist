@@ -135,7 +135,7 @@ fun PinListScreen(
     onDeleteTask: (Long) -> Unit,
     onSaveNote: (NoteEntity) -> Unit,
     onToggleNotePinned: (Long) -> Unit,
-    onDeleteNote: (Long) -> Unit,
+    onDeleteNote: (Long, String) -> Unit,
     onTogglePinning: (Boolean) -> Unit,
     onSignInWithGitHub: () -> Unit,
     onSignOut: () -> Unit,

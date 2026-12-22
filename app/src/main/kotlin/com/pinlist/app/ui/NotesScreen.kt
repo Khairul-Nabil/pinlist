@@ -39,12 +39,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,7 +90,7 @@ fun NotesTabContent(
     notes: List<NoteEntity>,
     onSaveNote: (NoteEntity) -> Unit,
     onTogglePinned: (Long) -> Unit,
-    onDeleteNote: (Long) -> Unit,
+    onDeleteNote: (Long, String) -> Unit,
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showTypeChooser by remember { mutableStateOf(false) }
@@ -118,18 +124,15 @@ fun NotesTabContent(
     editingNote?.let { target ->
         NoteEditorDialog(
             initialNote = target,
+            onAutoSave = { updated -> onSaveNote(updated) },
             onDismiss = { editingNote = null },
             onSave = { updated ->
                 onSaveNote(updated)
                 editingNote = null
             },
-            onDelete = if (target.id > 0L) {
-                {
-                    onDeleteNote(target.id)
-                    editingNote = null
-                }
-            } else {
-                null
+            onDelete = {
+                onDeleteNote(target.id, target.remoteId)
+                editingNote = null
             },
         )
     }
@@ -229,7 +232,7 @@ fun NotesTabContent(
                     note = note,
                     onClick = { editingNote = note },
                     onTogglePinned = { onTogglePinned(note.id) },
-                    onDelete = { onDeleteNote(note.id) },
+                    onDelete = { onDeleteNote(note.id, note.remoteId) },
                     onQuickUpdate = onSaveNote,
                 )
             }
@@ -585,6 +588,7 @@ private fun NoteMiniCheckbox(checked: Boolean, onClick: (() -> Unit)? = null) {
 @Composable
 private fun NoteEditorDialog(
     initialNote: NoteEntity,
+    onAutoSave: (NoteEntity) -> Unit,
     onDismiss: () -> Unit,
     onSave: (NoteEntity) -> Unit,
     onDelete: (() -> Unit)?,
@@ -610,6 +614,8 @@ private fun NoteEditorDialog(
     var focusRowId by remember { mutableStateOf<String?>(null) }
     var focusChecklistId by remember { mutableStateOf<String?>(null) }
     var draftChecklistText by remember { mutableStateOf("") }
+    var hasPersistedOnce by remember { mutableStateOf(initialNote.id > 0L) }
+    var deletedOrExplicitlySaved by remember { mutableStateOf(false) }
 
     fun buildUpdatedNote(): NoteEntity {
         val cleanedChecklist = checklistItems
@@ -638,8 +644,62 @@ private fun NoteEditorDialog(
         )
     }
 
+    fun hasMeaningfulContent(note: NoteEntity): Boolean {
+        if (note.title.isNotBlank() || note.body.isNotBlank() || note.isPinned) return true
+        return when (note.noteType) {
+            NoteTypes.CHECKLIST -> NoteItemsCodec.parseChecklist(note.itemsJson)
+                .any { it.text.isNotBlank() || it.done }
+            NoteTypes.SPECIAL -> NoteItemsCodec.parseSpecialRows(note.itemsJson)
+                .any { it.left.isNotBlank() || it.right.isNotBlank() || it.done }
+            else -> false
+        }
+    }
+
+    fun flushIfNeeded() {
+        if (deletedOrExplicitlySaved) return
+        val updated = buildUpdatedNote()
+        if (hasPersistedOnce || hasMeaningfulContent(updated)) {
+            hasPersistedOnce = true
+            onAutoSave(updated)
+        }
+    }
+
+    val latestFlush by rememberUpdatedState(::flushIfNeeded)
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Auto-save smoothly while editing without needing the Save button.
+    LaunchedEffect(
+        title,
+        body,
+        isPinned,
+        leftHeader,
+        rightHeader,
+        checklistItems,
+        specialRows,
+    ) {
+        delay(400L)
+        latestFlush()
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                latestFlush()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            latestFlush()
+        }
+    }
+
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            flushIfNeeded()
+            deletedOrExplicitlySaved = true
+            onDismiss()
+        },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
@@ -658,7 +718,13 @@ private fun NoteEditorDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TextButton(onClick = onDismiss) {
+                    TextButton(
+                        onClick = {
+                            flushIfNeeded()
+                            deletedOrExplicitlySaved = true
+                            onDismiss()
+                        },
+                    ) {
                         Text("Close", color = TextSecondary, fontSize = 14.sp)
                     }
                     Spacer(modifier = Modifier.weight(1f))
@@ -673,16 +739,22 @@ private fun NoteEditorDialog(
                             .clickable { isPinned = !isPinned }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                     )
-                    if (onDelete != null) {
+                    if (onDelete != null && hasPersistedOnce) {
                         TextButton(
-                            onClick = onDelete,
+                            onClick = {
+                                deletedOrExplicitlySaved = true
+                                onDelete()
+                            },
                             colors = ButtonDefaults.textButtonColors(contentColor = ErrorCoral),
                         ) {
                             Text("Delete", fontSize = 13.sp)
                         }
                     }
                     Surface(
-                        onClick = { onSave(buildUpdatedNote()) },
+                        onClick = {
+                            deletedOrExplicitlySaved = true
+                            onSave(buildUpdatedNote())
+                        },
                         shape = RoundedCornerShape(10.dp),
                         color = PrimaryContainerDark,
                         border = BorderStroke(1.dp, PrimarySky.copy(alpha = 0.6f)),

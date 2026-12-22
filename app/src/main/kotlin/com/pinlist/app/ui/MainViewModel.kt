@@ -14,12 +14,14 @@ import com.pinlist.app.data.TaskEntity
 import com.pinlist.app.notification.NotificationHelper
 import com.pinlist.app.update.UpdateInfo
 import com.pinlist.app.update.UpdateState
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 data class SystemStatus(
@@ -209,8 +211,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveNote(note: NoteEntity) {
         viewModelScope.launch {
-            noteRepository.saveNote(note)
-            syncManager.requestSyncAsync()
+            withContext(NonCancellable) {
+                noteRepository.saveNote(note)
+                syncManager.requestSyncAsync()
+            }
         }
     }
 
@@ -221,10 +225,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun deleteNote(noteId: Long) {
+    fun deleteNote(noteId: Long, remoteId: String = "") {
         viewModelScope.launch {
-            noteRepository.deleteNote(noteId)
-            syncManager.requestSyncAsync()
+            withContext(NonCancellable) {
+                noteRepository.deleteNote(noteId, remoteId)
+                syncManager.requestSyncAsync()
+            }
         }
     }
 
