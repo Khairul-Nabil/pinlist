@@ -635,30 +635,6 @@ input {
   margin-bottom: 10px;
 }
 
-.note-badge {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  border-radius: 6px;
-  padding: 2px 6px;
-  flex-shrink: 0;
-}
-
-.note-badge.checklist {
-  background: rgba(52, 211, 153, 0.14);
-  color: var(--emerald);
-}
-
-.note-badge.normal {
-  background: rgba(148, 163, 184, 0.15);
-  color: var(--text-secondary);
-}
-
-.note-badge.special {
-  background: rgba(56, 189, 248, 0.14);
-  color: var(--primary);
-}
-
 .note-card-title {
   margin: 0;
   font-size: 15px;
@@ -871,24 +847,12 @@ input {
   border-radius: 12px;
   padding: 13px 14px;
   color: var(--text-primary);
+  font-size: 14px;
   cursor: pointer;
 }
 
 .chooser-option:hover {
   border-color: var(--primary);
-}
-
-.chooser-option-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-}
-
-.chooser-option p {
-  margin: 5px 0 0;
-  font-size: 12.5px;
-  color: var(--text-secondary);
 }
 
 .modal-footer {

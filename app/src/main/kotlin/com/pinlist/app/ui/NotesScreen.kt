@@ -213,22 +213,12 @@ fun NotesTabContent(
                     Column(
                         modifier = Modifier.padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = if (searchQuery.isBlank()) "No notes yet" else "No matching notes",
                             color = TextPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = if (searchQuery.isBlank()) {
-                                "Tap + New to create a Checklist, Normal, or 2-column Special Note."
-                            } else {
-                                "Try a different keyword or clear your search."
-                            },
-                            color = TextSecondary,
-                            fontSize = 13.sp,
                         )
                     }
                 }
@@ -284,23 +274,14 @@ private fun NoteTypeChooserDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 NoteTypeOptionCard(
                     title = "Checklist Note",
-                    subtitle = "Interactive tasks with checkboxes inside the app.",
-                    badge = "CHECKLIST",
-                    accent = EmeraldDone,
                     onClick = { onSelect(NoteTypes.CHECKLIST) },
                 )
                 NoteTypeOptionCard(
                     title = "Normal Note",
-                    subtitle = "Clean title and freeform multi-line text.",
-                    badge = "NOTE",
-                    accent = PrimarySky,
                     onClick = { onSelect(NoteTypes.NORMAL) },
                 )
                 NoteTypeOptionCard(
                     title = "Special Note (Column Style)",
-                    subtitle = "Side-by-side two-column khata layout with crisp vertical divider.",
-                    badge = "SPECIAL",
-                    accent = PrimarySky,
                     onClick = { onSelect(NoteTypes.SPECIAL) },
                 )
             }
@@ -316,9 +297,6 @@ private fun NoteTypeChooserDialog(
 @Composable
 private fun NoteTypeOptionCard(
     title: String,
-    subtitle: String,
-    badge: String,
-    accent: Color,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -328,36 +306,13 @@ private fun NoteTypeOptionCard(
         color = SurfaceDark,
         border = BorderStroke(1.dp, BorderSubtle),
     ) {
-        Column(
+        Text(
+            text = title,
+            color = TextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = badge,
-                    color = accent,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .background(accent.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-                Text(
-                    text = title,
-                    color = TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            Text(
-                text = subtitle,
-                color = TextSecondary,
-                fontSize = 12.sp,
-            )
-        }
+        )
     }
 }
 
@@ -369,17 +324,6 @@ private fun NoteCard(
     onDelete: () -> Unit,
     onQuickUpdate: (NoteEntity) -> Unit,
 ) {
-    val badgeText = when (note.noteType) {
-        NoteTypes.CHECKLIST -> "CHECKLIST"
-        NoteTypes.SPECIAL -> "SPECIAL"
-        else -> "NOTE"
-    }
-    val badgeColor = when (note.noteType) {
-        NoteTypes.CHECKLIST -> EmeraldDone
-        NoteTypes.SPECIAL -> PrimarySky
-        else -> TextSecondary
-    }
-
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
@@ -399,15 +343,6 @@ private fun NoteCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = badgeText,
-                    color = badgeColor,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .background(badgeColor.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
                 Text(
                     text = note.title.ifBlank { "Untitled" },
                     color = if (note.title.isBlank()) TextMuted else TextPrimary,

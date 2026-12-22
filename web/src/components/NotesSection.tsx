@@ -114,29 +114,16 @@ export function NotesSection({
           <p style={{ margin: 0, fontWeight: 600 }}>
             {searchQuery.trim() ? 'No matching notes' : 'No notes yet'}
           </p>
-          <p style={{ margin: '6px 0 0', color: 'var(--text-secondary)', fontSize: 13 }}>
-            {searchQuery.trim()
-              ? 'Try another keyword or clear your search.'
-              : 'Click + New to create a Checklist, Normal, or 2-column Special Note.'}
-          </p>
         </div>
       ) : (
         <div className="notes-list">
-          {filteredNotes.map((note) => {
-            const badgeLabel =
-              note.note_type === 'checklist'
-                ? 'CHECKLIST'
-                : note.note_type === 'special'
-                  ? 'SPECIAL'
-                  : 'NOTE';
-            return (
+          {filteredNotes.map((note) => (
               <div
                 key={note.id}
                 className={`note-card ${note.is_pinned ? 'pinned' : ''}`}
                 onClick={() => openExistingNote(note)}
               >
                 <div className="note-card-header">
-                  <span className={`note-badge ${note.note_type}`}>{badgeLabel}</span>
                   <h3 className={`note-card-title ${note.title ? '' : 'muted'}`}>
                     {note.title || 'Untitled'}
                   </h3>
@@ -241,8 +228,7 @@ export function NotesSection({
                   </p>
                 )}
               </div>
-            );
-          })}
+          ))}
         </div>
       )}
 
@@ -256,33 +242,21 @@ export function NotesSection({
                 className="chooser-option"
                 onClick={() => openNewNote('checklist')}
               >
-                <div className="chooser-option-top">
-                  <span className="note-badge checklist">CHECKLIST</span>
-                  <strong>Checklist Note</strong>
-                </div>
-                <p>Interactive tasks with checkboxes inside the app.</p>
+                <strong>Checklist Note</strong>
               </button>
               <button
                 type="button"
                 className="chooser-option"
                 onClick={() => openNewNote('normal')}
               >
-                <div className="chooser-option-top">
-                  <span className="note-badge normal">NOTE</span>
-                  <strong>Normal Note</strong>
-                </div>
-                <p>Clean title and freeform multi-line text.</p>
+                <strong>Normal Note</strong>
               </button>
               <button
                 type="button"
                 className="chooser-option"
                 onClick={() => openNewNote('special')}
               >
-                <div className="chooser-option-top">
-                  <span className="note-badge special">SPECIAL</span>
-                  <strong>Special Note (Column Style)</strong>
-                </div>
-                <p>Side-by-side two-column khata layout with crisp vertical divider.</p>
+                <strong>Special Note (Column Style)</strong>
               </button>
             </div>
             <div className="modal-footer">
