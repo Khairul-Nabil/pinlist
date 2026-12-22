@@ -618,20 +618,24 @@ private fun NoteEditorDialog(
     var deletedOrExplicitlySaved by remember { mutableStateOf(false) }
 
     fun buildUpdatedNote(): NoteEntity {
-        val cleanedChecklist = checklistItems
-            .map { it.copy(text = cleanOnSave(it.text, singleLine = true)) }
-            .filter { it.text.isNotBlank() || checklistItems.size == 1 }
-        val cleanedSpecial = specialRows
-            .map {
-                it.copy(
-                    left = cleanOnSave(it.left),
-                    right = cleanOnSave(it.right),
-                )
-            }
-            .filter { it.left.isNotBlank() || it.right.isNotBlank() || specialRows.size == 1 }
         val itemsJson = when (initialNote.noteType) {
-            NoteTypes.CHECKLIST -> NoteItemsCodec.encodeChecklist(cleanedChecklist)
-            NoteTypes.SPECIAL -> NoteItemsCodec.encodeSpecialRows(cleanedSpecial)
+            NoteTypes.CHECKLIST -> {
+                val cleanedChecklist = checklistItems
+                    .map { it.copy(text = cleanOnSave(it.text, singleLine = true)) }
+                    .filter { it.text.isNotBlank() || checklistItems.size == 1 }
+                NoteItemsCodec.encodeChecklist(cleanedChecklist)
+            }
+            NoteTypes.SPECIAL -> {
+                val cleanedSpecial = specialRows
+                    .map {
+                        it.copy(
+                            left = cleanOnSave(it.left),
+                            right = cleanOnSave(it.right),
+                        )
+                    }
+                    .filter { it.left.isNotBlank() || it.right.isNotBlank() || specialRows.size == 1 }
+                NoteItemsCodec.encodeSpecialRows(cleanedSpecial)
+            }
             else -> "[]"
         }
         return initialNote.copy(

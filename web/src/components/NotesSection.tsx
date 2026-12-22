@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent } from 'react';
 import type { ChecklistNoteItem, NoteRow, NoteType, SpecialNoteRow } from '../types';
 
-function sanitizePastedText(raw: string, collapseNewlines = false): string {
-  const cleaned = raw
+function sanitizePastedText(raw: string | undefined | null, collapseNewlines = false): string {
+  const cleaned = (raw ?? '')
     .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '')
     .replace(/[\u00A0\u2007\u202F]/g, ' ')
     .replace(/\r\n?/g, '\n')
@@ -344,10 +344,14 @@ function NoteEditorModal({
     initialNote.right_header || 'Action / Time / Deadline',
   );
   const [checklistItems, setChecklistItems] = useState<ChecklistNoteItem[]>(() => {
+    if (initialNote.note_type !== 'checklist') return [{ id: makeId(), text: '', done: false }];
     const raw = (initialNote.items || []) as ChecklistNoteItem[];
     return raw.length > 0 ? raw : [{ id: makeId(), text: '', done: false }];
   });
   const [specialRows, setSpecialRows] = useState<SpecialNoteRow[]>(() => {
+    if (initialNote.note_type !== 'special') {
+      return [{ id: makeId(), left: '', right: '', done: false }];
+    }
     const raw = (initialNote.items || []) as SpecialNoteRow[];
     return raw.length > 0 ? raw : [{ id: makeId(), left: '', right: '', done: false }];
   });
@@ -373,23 +377,22 @@ function NoteEditorModal({
   }, [pendingFocusId, initialNote.note_type, checklistItems, specialRows]);
 
   const buildUpdatedNote = useCallback((): NoteRow => {
-    const cleanedChecklist = checklistItems
-      .map((item) => ({ ...item, text: sanitizePastedText(item.text, true) }))
-      .filter((item, idx, arr) => item.text !== '' || arr.length === 1 || idx === 0);
-    const cleanedSpecial = specialRows
-      .map((row) => ({
-        ...row,
-        left: sanitizePastedText(row.left),
-        right: sanitizePastedText(row.right),
-      }))
-      .filter(
-        (row, idx, arr) => row.left !== '' || row.right !== '' || arr.length === 1 || idx === 0,
-      );
     const nextItems =
       initialNote.note_type === 'checklist'
-        ? cleanedChecklist
+        ? checklistItems
+            .map((item) => ({ ...item, text: sanitizePastedText(item.text, true) }))
+            .filter((item, idx, arr) => item.text !== '' || arr.length === 1 || idx === 0)
         : initialNote.note_type === 'special'
-          ? cleanedSpecial
+          ? specialRows
+              .map((row) => ({
+                ...row,
+                left: sanitizePastedText(row.left),
+                right: sanitizePastedText(row.right),
+              }))
+              .filter(
+                (row, idx, arr) =>
+                  row.left !== '' || row.right !== '' || arr.length === 1 || idx === 0,
+              )
           : [];
 
     return {
@@ -474,8 +477,11 @@ function NoteEditorModal({
   async function handleSave() {
     skipAutoSaveRef.current = true;
     setSaving(true);
-    await onSave(buildUpdatedNote());
-    setSaving(false);
+    try {
+      await onSave(buildUpdatedNote());
+    } finally {
+      setSaving(false);
+    }
   }
 
   function handleDismiss() {
