@@ -1,5 +1,36 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ClipboardEvent } from 'react';
 import type { ChecklistNoteItem, NoteRow, NoteType, SpecialNoteRow } from '../types';
+
+function sanitizePastedText(raw: string, collapseNewlines = false): string {
+  const cleaned = raw
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '')
+    .replace(/[\u00A0\u2007\u202F]/g, ' ')
+    .replace(/\r\n?/g, '\n')
+    .trim();
+  return collapseNewlines ? cleaned.replace(/\s*\n+\s*/g, ' ') : cleaned;
+}
+
+function applyCleanPaste(
+  e: ClipboardEvent<HTMLInputElement | HTMLTextAreaElement>,
+  currentValue: string,
+  applyValue: (next: string) => void,
+  collapseNewlines = false,
+) {
+  const raw = e.clipboardData.getData('text/plain');
+  if (!raw) return;
+  e.preventDefault();
+  const clean = sanitizePastedText(raw, collapseNewlines);
+  const el = e.currentTarget;
+  const start = el.selectionStart ?? currentValue.length;
+  const end = el.selectionEnd ?? currentValue.length;
+  const next = currentValue.slice(0, start) + clean + currentValue.slice(end);
+  applyValue(next);
+  requestAnimationFrame(() => {
+    const pos = start + clean.length;
+    el.setSelectionRange(pos, pos);
+  });
+}
 
 function makeId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -335,13 +366,18 @@ function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorM
 
   async function handleSave() {
     setSaving(true);
-    const cleanedChecklist = checklistItems.filter(
-      (item, idx, arr) => item.text.trim() !== '' || arr.length === 1 || idx === 0,
-    );
-    const cleanedSpecial = specialRows.filter(
-      (row, idx, arr) =>
-        row.left.trim() !== '' || row.right.trim() !== '' || arr.length === 1 || idx === 0,
-    );
+    const cleanedChecklist = checklistItems
+      .map((item) => ({ ...item, text: sanitizePastedText(item.text, true) }))
+      .filter((item, idx, arr) => item.text !== '' || arr.length === 1 || idx === 0);
+    const cleanedSpecial = specialRows
+      .map((row) => ({
+        ...row,
+        left: sanitizePastedText(row.left),
+        right: sanitizePastedText(row.right),
+      }))
+      .filter(
+        (row, idx, arr) => row.left !== '' || row.right !== '' || arr.length === 1 || idx === 0,
+      );
     const nextItems =
       initialNote.note_type === 'checklist'
         ? cleanedChecklist
@@ -351,11 +387,11 @@ function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorM
 
     await onSave({
       ...initialNote,
-      title: title.trim(),
-      body,
+      title: sanitizePastedText(title, true),
+      body: sanitizePastedText(body),
       items: nextItems,
-      left_header: leftHeader.trim() || 'Topic / Item / Offer',
-      right_header: rightHeader.trim() || 'Action / Time / Deadline',
+      left_header: sanitizePastedText(leftHeader, true) || 'Topic / Item / Offer',
+      right_header: sanitizePastedText(rightHeader, true) || 'Action / Time / Deadline',
       is_pinned: isPinned,
       updated_at: new Date().toISOString(),
     });
@@ -416,6 +452,7 @@ function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorM
           placeholder="Title"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
+          onPaste={(e) => applyCleanPaste(e, title, setTitle, true)}
         />
 
         {initialNote.note_type === 'normal' && (
@@ -425,6 +462,7 @@ function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorM
             rows={12}
             value={body}
             onChange={(e) => setBody(e.target.value)}
+            onPaste={(e) => applyCleanPaste(e, body, setBody)}
           />
         )}
 
@@ -457,6 +495,17 @@ function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorM
                       prev.map((it) =>
                         it.id === item.id ? { ...it, text: e.target.value } : it,
                       ),
+                    )
+                  }
+                  onPaste={(e) =>
+                    applyCleanPaste(
+                      e,
+                      item.text,
+                      (next) =>
+                        setChecklistItems((prev) =>
+                          prev.map((it) => (it.id === item.id ? { ...it, text: next } : it)),
+                        ),
+                      true,
                     )
                   }
                   onKeyDown={(e) => {
@@ -505,6 +554,7 @@ function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorM
                 placeholder="Add checklist item..."
                 value={draftChecklistText}
                 onChange={(e) => setDraftChecklistText(e.target.value)}
+                onPaste={(e) => applyCleanPaste(e, draftChecklistText, setDraftChecklistText, true)}
               />
               <button type="submit" className="add-btn">
                 + Add
@@ -524,6 +574,7 @@ function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorM
                     className="ledger-header-input"
                     value={leftHeader}
                     onChange={(e) => setLeftHeader(e.target.value)}
+                    onPaste={(e) => applyCleanPaste(e, leftHeader, setLeftHeader, true)}
                     placeholder="Left column header"
                   />
                 </div>
@@ -533,6 +584,7 @@ function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorM
                     className="ledger-header-input"
                     value={rightHeader}
                     onChange={(e) => setRightHeader(e.target.value)}
+                    onPaste={(e) => applyCleanPaste(e, rightHeader, setRightHeader, true)}
                     placeholder="Right column header"
                   />
                 </div>
@@ -570,6 +622,13 @@ function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorM
                           prev.map((r) => (r.id === row.id ? { ...r, left: e.target.value } : r)),
                         )
                       }
+                      onPaste={(e) =>
+                        applyCleanPaste(e, row.left, (next) =>
+                          setSpecialRows((prev) =>
+                            prev.map((r) => (r.id === row.id ? { ...r, left: next } : r)),
+                          ),
+                        )
+                      }
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && !e.shiftKey) {
                           e.preventDefault();
@@ -591,6 +650,13 @@ function NoteEditorModal({ initialNote, onClose, onSave, onDelete }: NoteEditorM
                       onChange={(e) =>
                         setSpecialRows((prev) =>
                           prev.map((r) => (r.id === row.id ? { ...r, right: e.target.value } : r)),
+                        )
+                      }
+                      onPaste={(e) =>
+                        applyCleanPaste(e, row.right, (next) =>
+                          setSpecialRows((prev) =>
+                            prev.map((r) => (r.id === row.id ? { ...r, right: next } : r)),
+                          ),
                         )
                       }
                       onKeyDown={(e) => {

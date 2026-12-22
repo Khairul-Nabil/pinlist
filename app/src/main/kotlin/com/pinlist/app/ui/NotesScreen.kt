@@ -612,21 +612,28 @@ private fun NoteEditorDialog(
     var draftChecklistText by remember { mutableStateOf("") }
 
     fun buildUpdatedNote(): NoteEntity {
-        val cleanedChecklist = checklistItems.filter { it.text.isNotBlank() || checklistItems.size == 1 }
-        val cleanedSpecial = specialRows.filter {
-            it.left.isNotBlank() || it.right.isNotBlank() || specialRows.size == 1
-        }
+        val cleanedChecklist = checklistItems
+            .map { it.copy(text = cleanOnSave(it.text, singleLine = true)) }
+            .filter { it.text.isNotBlank() || checklistItems.size == 1 }
+        val cleanedSpecial = specialRows
+            .map {
+                it.copy(
+                    left = cleanOnSave(it.left),
+                    right = cleanOnSave(it.right),
+                )
+            }
+            .filter { it.left.isNotBlank() || it.right.isNotBlank() || specialRows.size == 1 }
         val itemsJson = when (initialNote.noteType) {
             NoteTypes.CHECKLIST -> NoteItemsCodec.encodeChecklist(cleanedChecklist)
             NoteTypes.SPECIAL -> NoteItemsCodec.encodeSpecialRows(cleanedSpecial)
             else -> "[]"
         }
         return initialNote.copy(
-            title = title.trim(),
-            body = body,
+            title = cleanOnSave(title, singleLine = true),
+            body = cleanOnSave(body),
             itemsJson = itemsJson,
-            leftHeader = leftHeader.ifBlank { "Topic / Item / Offer" },
-            rightHeader = rightHeader.ifBlank { "Action / Time / Deadline" },
+            leftHeader = cleanOnSave(leftHeader, singleLine = true).ifBlank { "Topic / Item / Offer" },
+            rightHeader = cleanOnSave(rightHeader, singleLine = true).ifBlank { "Action / Time / Deadline" },
             isPinned = isPinned,
         )
     }
@@ -710,7 +717,7 @@ private fun NoteEditorDialog(
                         }
                         BasicTextField(
                             value = title,
-                            onValueChange = { title = it },
+                            onValueChange = { title = sanitizeNoteInput(title, it, allowNewlines = false) },
                             textStyle = TextStyle(
                                 color = TextPrimary,
                                 fontSize = 20.sp,
@@ -743,7 +750,7 @@ private fun NoteEditorDialog(
                                     }
                                     BasicTextField(
                                         value = body,
-                                        onValueChange = { body = it },
+                                        onValueChange = { body = sanitizeNoteInput(body, it) },
                                         textStyle = TextStyle(
                                             color = TextPrimary,
                                             fontSize = 15.sp,
@@ -1034,8 +1041,9 @@ private fun SpecialNoteLedgerEditor(
                             BasicTextField(
                                 value = row.left,
                                 onValueChange = { updated ->
+                                    val clean = sanitizeNoteInput(row.left, updated)
                                     onRowsChange(
-                                        rows.map { if (it.id == row.id) it.copy(left = updated) else it },
+                                        rows.map { if (it.id == row.id) it.copy(left = clean) else it },
                                     )
                                 },
                                 textStyle = TextStyle(
@@ -1077,8 +1085,9 @@ private fun SpecialNoteLedgerEditor(
                             BasicTextField(
                                 value = row.right,
                                 onValueChange = { updated ->
+                                    val clean = sanitizeNoteInput(row.right, updated)
                                     onRowsChange(
-                                        rows.map { if (it.id == row.id) it.copy(right = updated) else it },
+                                        rows.map { if (it.id == row.id) it.copy(right = clean) else it },
                                     )
                                 },
                                 textStyle = TextStyle(
@@ -1184,4 +1193,36 @@ private fun SpecialNoteLedgerEditor(
             }
         }
     }
+}
+
+private val invisibleCharsRegex = Regex("[\\u200B-\\u200F\\u202A-\\u202E\\u2060\\uFEFF]")
+private val nonBreakingSpaceRegex = Regex("[\\u00A0\\u2007\\u202F]")
+
+private fun cleanOnSave(value: String, singleLine: Boolean = false): String {
+    val cleaned = value
+        .replace(invisibleCharsRegex, "")
+        .replace(nonBreakingSpaceRegex, " ")
+        .replace("\r\n", "\n")
+        .replace('\r', '\n')
+        .trim()
+    return if (singleLine) cleaned.replace(Regex("\\s*\\n+\\s*"), " ") else cleaned
+}
+
+private fun sanitizeNoteInput(
+    previous: String,
+    updated: String,
+    allowNewlines: Boolean = true,
+): String {
+    var cleaned = updated
+        .replace(invisibleCharsRegex, "")
+        .replace(nonBreakingSpaceRegex, " ")
+        .replace("\r\n", "\n")
+        .replace('\r', '\n')
+    if (cleaned.length - previous.length > 1) {
+        cleaned = cleaned.trim()
+    }
+    if (!allowNewlines) {
+        cleaned = cleaned.replace(Regex("\\s*\\n+\\s*"), " ")
+    }
+    return cleaned
 }

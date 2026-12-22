@@ -635,6 +635,20 @@ export function App() {
           type="text"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
+          onPaste={(e) => {
+            const raw = e.clipboardData.getData('text/plain');
+            if (!raw) return;
+            e.preventDefault();
+            const clean = raw
+              .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '')
+              .replace(/[\u00A0\u2007\u202F]/g, ' ')
+              .replace(/\s*[\r\n]+\s*/g, ' ')
+              .trim();
+            const el = e.currentTarget;
+            const start = el.selectionStart ?? draft.length;
+            const end = el.selectionEnd ?? draft.length;
+            setDraft(draft.slice(0, start) + clean + draft.slice(end));
+          }}
           placeholder="Add new To-Do"
         />
         <button type="submit" className="btn-add" disabled={!draft.trim()} aria-label="Add task">
