@@ -27,8 +27,20 @@ class PinListUnitTest {
 
     @Test
     fun versionConfigMatchesReleaseTarget() {
-        assertEquals(16, BuildConfig.VERSION_CODE)
-        assertEquals("1.5.4", BuildConfig.VERSION_NAME)
+        assertEquals(17, BuildConfig.VERSION_CODE)
+        assertEquals("1.5.5", BuildConfig.VERSION_NAME)
+    }
+
+    @Test
+    fun completedTasksSortMostRecentlyCompletedFirst() {
+        val olderDone = TaskEntity(title = "Zebra", isCompleted = true, sortOrder = 0, updatedAt = 1_000L)
+        val newerDone = TaskEntity(title = "Alpha", isCompleted = true, sortOrder = 5, updatedAt = 3_000L)
+        val middleDone = TaskEntity(title = "Beta", isCompleted = true, sortOrder = 2, updatedAt = 2_000L)
+
+        val sorted = listOf(olderDone, middleDone, newerDone)
+            .sortedWith(compareByDescending<TaskEntity> { it.updatedAt }.thenByDescending { it.createdAt })
+
+        assertEquals(listOf("Alpha", "Beta", "Zebra"), sorted.map { it.title })
     }
 
     @Test

@@ -10,7 +10,16 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface TaskDao {
-    @Query("SELECT * FROM tasks WHERE isDeleted = 0 ORDER BY isCompleted ASC, sortOrder ASC, createdAt DESC")
+    @Query(
+        """
+        SELECT * FROM tasks
+        WHERE isDeleted = 0
+        ORDER BY isCompleted ASC,
+                 CASE WHEN isCompleted = 0 THEN sortOrder ELSE 0 END ASC,
+                 CASE WHEN isCompleted = 1 THEN updatedAt ELSE 0 END DESC,
+                 createdAt DESC
+        """,
+    )
     fun observeAllTasks(): Flow<List<TaskEntity>>
 
     @Query("SELECT * FROM tasks WHERE isDeleted = 0 AND isCompleted = 0 ORDER BY sortOrder ASC, createdAt DESC")

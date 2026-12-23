@@ -218,7 +218,17 @@ export function App() {
   }
 
   const activeTasks = useMemo(() => tasks.filter((t) => !t.is_completed), [tasks]);
-  const completedTasks = useMemo(() => tasks.filter((t) => t.is_completed), [tasks]);
+  const completedTasks = useMemo(
+    () =>
+      tasks
+        .filter((t) => t.is_completed)
+        .sort(
+          (a, b) =>
+            new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime() ||
+            new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+        ),
+    [tasks],
+  );
   const activeTasksRef = useRef<TaskRow[]>(activeTasks);
   activeTasksRef.current = activeTasks;
   const completedTasksRef = useRef<TaskRow[]>(completedTasks);

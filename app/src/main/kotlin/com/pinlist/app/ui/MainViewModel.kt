@@ -58,7 +58,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) { tasks, pinningEnabled, status, authSession, syncState ->
         PinListUiState(
             activeTasks = tasks.filter { !it.isCompleted },
-            completedTasks = tasks.filter { it.isCompleted },
+            completedTasks = tasks.filter { it.isCompleted }
+                .sortedWith(compareByDescending<TaskEntity> { it.updatedAt }.thenByDescending { it.createdAt }),
             isPinningEnabled = pinningEnabled,
             systemStatus = status,
             authSession = authSession,
