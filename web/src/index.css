@@ -639,12 +639,11 @@ input {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
+  line-height: 1.35;
   color: var(--text-primary);
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-word;
 }
 
 .note-card-title.muted,
@@ -689,8 +688,12 @@ input {
 
 .note-checklist-preview-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
+}
+
+.note-checklist-preview-row .mini-checkbox {
+  margin-top: 2px;
 }
 
 .mini-checkbox {
@@ -713,10 +716,10 @@ input {
 
 .note-preview-item-text {
   font-size: 13px;
+  line-height: 1.45;
   color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .note-preview-item-text.done {
@@ -900,8 +903,10 @@ input {
   border: none;
   border-bottom: 1px solid var(--border);
   color: var(--text-primary);
+  font-family: inherit;
   font-size: 20px;
   font-weight: 600;
+  line-height: 1.35;
   padding: 6px 2px 10px;
   outline: none;
 }
@@ -912,6 +917,7 @@ input {
 
 .editor-body-textarea {
   width: 100%;
+  min-height: 240px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -920,7 +926,6 @@ input {
   font-size: 14.5px;
   line-height: 1.6;
   padding: 12px 14px;
-  resize: vertical;
   outline: none;
 }
 
@@ -936,21 +941,35 @@ input {
 
 .editor-checklist-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 8px 10px;
+  padding: 10px 10px;
+}
+
+.editor-checklist-row .mini-checkbox {
+  margin-top: 2px;
+}
+
+.editor-checklist-row .icon-btn {
+  width: 24px;
+  height: 24px;
 }
 
 .editor-checklist-input {
   flex: 1;
+  min-width: 0;
   background: transparent;
   border: none;
   color: var(--text-primary);
+  font-family: inherit;
   font-size: 14px;
+  line-height: 1.45;
+  padding: 0;
   outline: none;
+  word-break: break-word;
 }
 
 .editor-checklist-input.done {
@@ -958,14 +977,18 @@ input {
   text-decoration: line-through;
 }
 
-.editor-checklist .composer input {
+.editor-checklist .composer input,
+.editor-checklist .composer textarea {
   flex: 1;
+  min-width: 0;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
   color: var(--text-primary);
+  font-family: inherit;
   padding: 10px 12px;
   font-size: 13.5px;
+  line-height: 1.45;
   outline: none;
 }
 

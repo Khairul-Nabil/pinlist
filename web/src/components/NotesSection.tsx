@@ -1,6 +1,54 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ClipboardEvent } from 'react';
+import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ClipboardEvent, TextareaHTMLAttributes } from 'react';
 import type { ChecklistNoteItem, NoteRow, NoteType, SpecialNoteRow } from '../types';
+
+const AutoGrowTextarea = forwardRef<
+  HTMLTextAreaElement,
+  TextareaHTMLAttributes<HTMLTextAreaElement>
+>(function AutoGrowTextarea({ value, onChange, rows = 1, style, ...rest }, forwardedRef) {
+  const innerRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const syncHeight = useCallback(() => {
+    const el = innerRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, []);
+
+  useLayoutEffect(() => {
+    syncHeight();
+  }, [value, syncHeight]);
+
+  useEffect(() => {
+    window.addEventListener('resize', syncHeight);
+    return () => window.removeEventListener('resize', syncHeight);
+  }, [syncHeight]);
+
+  return (
+    <textarea
+      {...rest}
+      ref={(el) => {
+        innerRef.current = el;
+        if (typeof forwardedRef === 'function') {
+          forwardedRef(el);
+        } else if (forwardedRef) {
+          forwardedRef.current = el;
+        }
+        if (el) {
+          el.style.height = 'auto';
+          el.style.height = `${el.scrollHeight}px`;
+        }
+      }}
+      rows={rows}
+      value={value}
+      onChange={(e) => {
+        onChange?.(e);
+        requestAnimationFrame(syncHeight);
+      }}
+      style={{ overflow: 'hidden', resize: 'none', ...style }}
+    />
+  );
+});
 
 function sanitizePastedText(raw: string | undefined | null, collapseNewlines = false): string {
   const cleaned = (raw ?? '')
@@ -358,7 +406,7 @@ function NoteEditorModal({
   const [draftChecklistText, setDraftChecklistText] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const checklistInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const checklistInputRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const ledgerLeftRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const ledgerRightRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
@@ -545,20 +593,24 @@ function NoteEditorModal({
           </div>
         </div>
 
-        <input
-          type="text"
+        <AutoGrowTextarea
           className="editor-title-input"
           placeholder="Title"
           value={title}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={(e) => setTitle(e.target.value.replace(/[\r\n]+/g, ' '))}
           onPaste={(e) => applyCleanPaste(e, title, setTitle, true)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+            }
+          }}
         />
 
         {initialNote.note_type === 'normal' && (
-          <textarea
+          <AutoGrowTextarea
             className="editor-body-textarea"
             placeholder="Write your note..."
-            rows={12}
+            rows={10}
             value={body}
             onChange={(e) => setBody(e.target.value)}
             onPaste={(e) => applyCleanPaste(e, body, setBody)}
@@ -581,21 +633,19 @@ function NoteEditorModal({
                 >
                   {item.done && <CheckMarkSvg />}
                 </button>
-                <input
+                <AutoGrowTextarea
                   ref={(el) => {
                     checklistInputRefs.current[item.id] = el;
                   }}
-                  type="text"
                   className={`editor-checklist-input ${item.done ? 'done' : ''}`}
                   placeholder="List item..."
                   value={item.text}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const clean = e.target.value.replace(/[\r\n]+/g, ' ');
                     setChecklistItems((prev) =>
-                      prev.map((it) =>
-                        it.id === item.id ? { ...it, text: e.target.value } : it,
-                      ),
-                    )
-                  }
+                      prev.map((it) => (it.id === item.id ? { ...it, text: clean } : it)),
+                    );
+                  }}
                   onPaste={(e) =>
                     applyCleanPaste(
                       e,
@@ -638,7 +688,7 @@ function NoteEditorModal({
 
             <form
               className="composer"
-              style={{ marginTop: 6, marginBottom: 0 }}
+              style={{ marginTop: 6, marginBottom: 0, alignItems: 'flex-start' }}
               onSubmit={(e) => {
                 e.preventDefault();
                 const trimmed = draftChecklistText.trim();
@@ -648,12 +698,24 @@ function NoteEditorModal({
                 if (!trimmed) setPendingFocusId(created.id);
               }}
             >
-              <input
-                type="text"
+              <AutoGrowTextarea
                 placeholder="Add checklist item..."
                 value={draftChecklistText}
-                onChange={(e) => setDraftChecklistText(e.target.value)}
+                onChange={(e) => setDraftChecklistText(e.target.value.replace(/[\r\n]+/g, ' '))}
                 onPaste={(e) => applyCleanPaste(e, draftChecklistText, setDraftChecklistText, true)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    const trimmed = draftChecklistText.trim();
+                    if (trimmed) {
+                      setChecklistItems((prev) => [
+                        ...prev,
+                        { id: makeId(), text: trimmed, done: false },
+                      ]);
+                      setDraftChecklistText('');
+                    }
+                  }
+                }}
               />
               <button type="submit" className="add-btn">
                 + Add
@@ -708,7 +770,7 @@ function NoteEditorModal({
                   </div>
 
                   <div className="ledger-col-left">
-                    <textarea
+                    <AutoGrowTextarea
                       ref={(el) => {
                         ledgerLeftRefs.current[row.id] = el;
                       }}
@@ -738,7 +800,7 @@ function NoteEditorModal({
                   </div>
 
                   <div className="ledger-col-right">
-                    <textarea
+                    <AutoGrowTextarea
                       ref={(el) => {
                         ledgerRightRefs.current[row.id] = el;
                       }}

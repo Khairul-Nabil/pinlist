@@ -351,8 +351,6 @@ private fun NoteCard(
                     color = if (note.title.isBlank()) TextMuted else TextPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
@@ -389,7 +387,7 @@ private fun NoteCard(
                         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             visible.forEach { item ->
                                 Row(
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    verticalAlignment = Alignment.Top,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -403,14 +401,15 @@ private fun NoteCard(
                                         }
                                         .padding(vertical = 2.dp),
                                 ) {
-                                    NoteMiniCheckbox(checked = item.done)
+                                    Box(modifier = Modifier.padding(top = 2.dp)) {
+                                        NoteMiniCheckbox(checked = item.done)
+                                    }
                                     Text(
                                         text = item.text.ifBlank { "Empty item" },
                                         color = if (item.done) TextMuted else TextSecondary,
                                         textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
                                         fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        lineHeight = 18.sp,
                                     )
                                 }
                             }
@@ -491,8 +490,7 @@ private fun NoteCard(
                                         color = if (row.done) TextMuted else TextPrimary,
                                         textDecoration = if (row.done) TextDecoration.LineThrough else TextDecoration.None,
                                         fontSize = 12.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
+                                        lineHeight = 16.sp,
                                         modifier = Modifier
                                             .weight(1f)
                                             .padding(horizontal = 9.dp, vertical = 7.dp),
@@ -515,8 +513,7 @@ private fun NoteCard(
                                             color = if (row.done) TextMuted else TextSecondary,
                                             textDecoration = if (row.done) TextDecoration.LineThrough else TextDecoration.None,
                                             fontSize = 12.sp,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
+                                            lineHeight = 16.sp,
                                             modifier = Modifier.weight(1f),
                                         )
                                         if (row.done) {
@@ -860,17 +857,19 @@ private fun NoteEditorDialog(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
+                                            verticalAlignment = Alignment.Top,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
-                                            NoteMiniCheckbox(
-                                                checked = item.done,
-                                                onClick = {
-                                                    checklistItems = checklistItems.map {
-                                                        if (it.id == item.id) it.copy(done = !it.done) else it
-                                                    }
-                                                },
-                                            )
+                                            Box(modifier = Modifier.padding(top = 2.dp)) {
+                                                NoteMiniCheckbox(
+                                                    checked = item.done,
+                                                    onClick = {
+                                                        checklistItems = checklistItems.map {
+                                                            if (it.id == item.id) it.copy(done = !it.done) else it
+                                                        }
+                                                    },
+                                                )
+                                            }
                                             Box(modifier = Modifier.weight(1f)) {
                                                 if (item.text.isEmpty()) {
                                                     Text("List item...", color = TextMuted, fontSize = 14.sp)
@@ -878,14 +877,15 @@ private fun NoteEditorDialog(
                                                 BasicTextField(
                                                     value = item.text,
                                                     onValueChange = { newText ->
+                                                        val clean = sanitizeNoteInput(item.text, newText, allowNewlines = false)
                                                         checklistItems = checklistItems.map {
-                                                            if (it.id == item.id) it.copy(text = newText) else it
+                                                            if (it.id == item.id) it.copy(text = clean) else it
                                                         }
                                                     },
-                                                    singleLine = true,
                                                     textStyle = TextStyle(
                                                         color = if (item.done) TextMuted else TextPrimary,
                                                         fontSize = 14.sp,
+                                                        lineHeight = 20.sp,
                                                         textDecoration = if (item.done) {
                                                             TextDecoration.LineThrough
                                                         } else {
@@ -930,9 +930,11 @@ private fun NoteEditorDialog(
                                 ) {
                                     OutlinedTextField(
                                         value = draftChecklistText,
-                                        onValueChange = { draftChecklistText = it },
+                                        onValueChange = {
+                                            draftChecklistText = sanitizeNoteInput(draftChecklistText, it, allowNewlines = false)
+                                        },
                                         modifier = Modifier.weight(1f),
-                                        singleLine = true,
+                                        maxLines = 4,
                                         placeholder = {
                                             Text("Add checklist item...", color = TextMuted, fontSize = 13.sp)
                                         },
