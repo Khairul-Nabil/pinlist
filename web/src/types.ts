@@ -20,6 +20,7 @@ export interface SpecialNoteRow {
   id: string;
   left: string;
   right: string;
+  extras?: string[];
   done: boolean;
 }
 

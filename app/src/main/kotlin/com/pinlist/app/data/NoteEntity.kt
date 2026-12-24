@@ -23,6 +23,7 @@ data class SpecialNoteRow(
     val id: String = UUID.randomUUID().toString(),
     val left: String = "",
     val right: String = "",
+    val extras: List<String> = emptyList(),
     val done: Boolean = false,
 )
 
@@ -87,10 +88,17 @@ object NoteItemsCodec {
             val arr = JSONArray(json)
             List(arr.length()) { idx ->
                 val obj = arr.getJSONObject(idx)
+                val extrasArr = obj.optJSONArray("extras")
+                val extras = if (extrasArr != null) {
+                    List(extrasArr.length()) { j -> extrasArr.optString(j, "") }
+                } else {
+                    emptyList()
+                }
                 SpecialNoteRow(
                     id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
                     left = obj.optString("left", ""),
                     right = obj.optString("right", ""),
+                    extras = extras,
                     done = obj.optBoolean("done", false),
                 )
             }
@@ -105,10 +113,27 @@ object NoteItemsCodec {
                     put("id", row.id)
                     put("left", row.left)
                     put("right", row.right)
+                    if (row.extras.isNotEmpty()) {
+                        put("extras", JSONArray(row.extras))
+                    }
                     put("done", row.done)
                 },
             )
         }
         return arr.toString()
+    }
+
+    fun parseExtraHeaders(body: String): List<String> {
+        val trimmed = body.trim()
+        if (!trimmed.startsWith("[")) return emptyList()
+        return runCatching {
+            val arr = JSONArray(trimmed)
+            List(arr.length()) { idx -> arr.optString(idx, "") }
+        }.getOrDefault(emptyList())
+    }
+
+    fun encodeExtraHeaders(headers: List<String>): String {
+        if (headers.isEmpty()) return ""
+        return JSONArray(headers).toString()
     }
 }

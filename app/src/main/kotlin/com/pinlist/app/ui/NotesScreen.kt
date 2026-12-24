@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -426,103 +427,122 @@ private fun NoteCard(
 
                 NoteTypes.SPECIAL -> {
                     val rows = remember(note.itemsJson) { NoteItemsCodec.parseSpecialRows(note.itemsJson) }
+                    val extraHeaders = remember(note.body) { NoteItemsCodec.parseExtraHeaders(note.body) }
+                    val allHeaders = remember(note.leftHeader, note.rightHeader, extraHeaders) {
+                        listOf(note.leftHeader, note.rightHeader) + extraHeaders
+                    }
+                    val isMultiCol = allHeaders.size > 2
+                    val scrollModifier = if (isMultiCol) {
+                        Modifier.horizontalScroll(rememberScrollState())
+                    } else {
+                        Modifier.fillMaxWidth()
+                    }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = BackgroundDark,
                         border = BorderStroke(1.dp, BorderSubtle),
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(IntrinsicSize.Min)
-                                    .background(SurfaceElevatedDark.copy(alpha = 0.65f)),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = note.leftHeader,
-                                    color = TextMuted,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(horizontal = 9.dp, vertical = 6.dp),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .fillMaxHeight()
-                                        .background(BorderSubtle),
-                                )
-                                Text(
-                                    text = note.rightHeader,
-                                    color = TextMuted,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(horizontal = 9.dp, vertical = 6.dp),
-                                )
-                            }
-                            val visibleRows = rows.take(4)
-                            visibleRows.forEach { row ->
-                                HorizontalDivider(color = BorderSubtle.copy(alpha = 0.7f), thickness = 1.dp)
+                            Column(modifier = scrollModifier) {
                                 Row(
                                     modifier = Modifier
-                                        .fillMaxWidth()
+                                        .let { if (isMultiCol) it else it.fillMaxWidth() }
                                         .height(IntrinsicSize.Min)
-                                        .clickable {
-                                            val updatedRows = rows.map {
-                                                if (it.id == row.id) it.copy(done = !it.done) else it
-                                            }
-                                            onQuickUpdate(
-                                                note.copy(itemsJson = NoteItemsCodec.encodeSpecialRows(updatedRows)),
-                                            )
-                                        },
+                                        .background(SurfaceElevatedDark.copy(alpha = 0.65f)),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
-                                        text = row.left.ifBlank { "—" },
-                                        color = if (row.done) TextMuted else TextPrimary,
-                                        textDecoration = if (row.done) TextDecoration.LineThrough else TextDecoration.None,
-                                        fontSize = 12.sp,
-                                        lineHeight = 16.sp,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(horizontal = 9.dp, vertical = 7.dp),
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .width(1.dp)
-                                            .fillMaxHeight()
-                                            .background(BorderSubtle),
-                                    )
+                                    allHeaders.forEachIndexed { colIdx, hdr ->
+                                        if (colIdx > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(1.dp)
+                                                    .fillMaxHeight()
+                                                    .background(BorderSubtle),
+                                            )
+                                        }
+                                        Text(
+                                            text = hdr.ifBlank { "Column ${colIdx + 1}" },
+                                            color = TextMuted,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .let { if (isMultiCol) it.width(135.dp) else it.weight(1f) }
+                                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
+                                val visibleRows = rows.take(4)
+                                visibleRows.forEach { row ->
+                                    HorizontalDivider(color = BorderSubtle.copy(alpha = 0.7f), thickness = 1.dp)
                                     Row(
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .padding(horizontal = 9.dp, vertical = 7.dp),
+                                            .let { if (isMultiCol) it else it.fillMaxWidth() }
+                                            .height(IntrinsicSize.Min)
+                                            .clickable {
+                                                val updatedRows = rows.map {
+                                                    if (it.id == row.id) it.copy(done = !it.done) else it
+                                                }
+                                                onQuickUpdate(
+                                                    note.copy(itemsJson = NoteItemsCodec.encodeSpecialRows(updatedRows)),
+                                                )
+                                            },
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        Text(
-                                            text = row.right.ifBlank { "—" },
-                                            color = if (row.done) TextMuted else TextSecondary,
-                                            textDecoration = if (row.done) TextDecoration.LineThrough else TextDecoration.None,
-                                            fontSize = 12.sp,
-                                            lineHeight = 16.sp,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        if (row.done) {
-                                            Text(
-                                                text = "✓",
-                                                color = EmeraldDone,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                            )
+                                        allHeaders.forEachIndexed { colIdx, _ ->
+                                            if (colIdx > 0) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(1.dp)
+                                                        .fillMaxHeight()
+                                                        .background(BorderSubtle),
+                                                )
+                                            }
+                                            val cellVal = when (colIdx) {
+                                                0 -> row.left
+                                                1 -> row.right
+                                                else -> row.extras.getOrElse(colIdx - 2) { "" }
+                                            }
+                                            val isLast = colIdx == allHeaders.lastIndex
+                                            val cellMod = if (isMultiCol) Modifier.width(135.dp) else Modifier.weight(1f)
+                                            if (isLast) {
+                                                Row(
+                                                    modifier = cellMod.padding(horizontal = 9.dp, vertical = 7.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    Text(
+                                                        text = cellVal.ifBlank { "—" },
+                                                        color = if (row.done) TextMuted else TextSecondary,
+                                                        textDecoration = if (row.done) TextDecoration.LineThrough else TextDecoration.None,
+                                                        fontSize = 12.sp,
+                                                        lineHeight = 16.sp,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    if (row.done) {
+                                                        Text(
+                                                            text = "✓",
+                                                            color = EmeraldDone,
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                Text(
+                                                    text = cellVal.ifBlank { "—" },
+                                                    color = when {
+                                                        row.done -> TextMuted
+                                                        colIdx == 0 -> TextPrimary
+                                                        else -> TextSecondary
+                                                    },
+                                                    textDecoration = if (row.done) TextDecoration.LineThrough else TextDecoration.None,
+                                                    fontSize = 12.sp,
+                                                    lineHeight = 16.sp,
+                                                    modifier = cellMod.padding(horizontal = 9.dp, vertical = 7.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -595,6 +615,15 @@ private fun NoteEditorDialog(
     var isPinned by remember { mutableStateOf(initialNote.isPinned) }
     var leftHeader by remember { mutableStateOf(initialNote.leftHeader) }
     var rightHeader by remember { mutableStateOf(initialNote.rightHeader) }
+    var extraHeaders by remember {
+        mutableStateOf(
+            if (initialNote.noteType == NoteTypes.SPECIAL) {
+                NoteItemsCodec.parseExtraHeaders(initialNote.body)
+            } else {
+                emptyList()
+            },
+        )
+    }
     var checklistItems by remember {
         mutableStateOf(
             NoteItemsCodec.parseChecklist(initialNote.itemsJson)
@@ -615,6 +644,13 @@ private fun NoteEditorDialog(
     var deletedOrExplicitlySaved by remember { mutableStateOf(false) }
 
     fun buildUpdatedNote(): NoteEntity {
+        val cleanedExtraHeaders = if (initialNote.noteType == NoteTypes.SPECIAL) {
+            extraHeaders.mapIndexed { idx, h ->
+                cleanOnSave(h, singleLine = true).ifBlank { "Column ${idx + 3}" }
+            }
+        } else {
+            emptyList()
+        }
         val itemsJson = when (initialNote.noteType) {
             NoteTypes.CHECKLIST -> {
                 val cleanedChecklist = checklistItems
@@ -624,20 +660,33 @@ private fun NoteEditorDialog(
             }
             NoteTypes.SPECIAL -> {
                 val cleanedSpecial = specialRows
-                    .map {
-                        it.copy(
-                            left = cleanOnSave(it.left),
-                            right = cleanOnSave(it.right),
+                    .map { row ->
+                        val extras = List(cleanedExtraHeaders.size) { idx ->
+                            cleanOnSave(row.extras.getOrElse(idx) { "" })
+                        }
+                        row.copy(
+                            left = cleanOnSave(row.left),
+                            right = cleanOnSave(row.right),
+                            extras = extras,
                         )
                     }
-                    .filter { it.left.isNotBlank() || it.right.isNotBlank() || specialRows.size == 1 }
+                    .filter {
+                        it.left.isNotBlank() ||
+                            it.right.isNotBlank() ||
+                            it.extras.any { c -> c.isNotBlank() } ||
+                            specialRows.size == 1
+                    }
                 NoteItemsCodec.encodeSpecialRows(cleanedSpecial)
             }
             else -> "[]"
         }
         return initialNote.copy(
             title = cleanOnSave(title, singleLine = true),
-            body = cleanOnSave(body),
+            body = if (initialNote.noteType == NoteTypes.SPECIAL) {
+                NoteItemsCodec.encodeExtraHeaders(cleanedExtraHeaders)
+            } else {
+                cleanOnSave(body)
+            },
             itemsJson = itemsJson,
             leftHeader = cleanOnSave(leftHeader, singleLine = true).ifBlank { "Topic / Item / Offer" },
             rightHeader = cleanOnSave(rightHeader, singleLine = true).ifBlank { "Action / Time / Deadline" },
@@ -651,7 +700,7 @@ private fun NoteEditorDialog(
             NoteTypes.CHECKLIST -> NoteItemsCodec.parseChecklist(note.itemsJson)
                 .any { it.text.isNotBlank() || it.done }
             NoteTypes.SPECIAL -> NoteItemsCodec.parseSpecialRows(note.itemsJson)
-                .any { it.left.isNotBlank() || it.right.isNotBlank() || it.done }
+                .any { it.left.isNotBlank() || it.right.isNotBlank() || it.extras.any { c -> c.isNotBlank() } || it.done }
             else -> false
         }
     }
@@ -675,6 +724,7 @@ private fun NoteEditorDialog(
         isPinned,
         leftHeader,
         rightHeader,
+        extraHeaders,
         checklistItems,
         specialRows,
     ) {
@@ -988,14 +1038,31 @@ private fun NoteEditorDialog(
                             SpecialNoteLedgerEditor(
                                 leftHeader = leftHeader,
                                 rightHeader = rightHeader,
+                                extraHeaders = extraHeaders,
                                 rows = specialRows,
                                 focusRowId = focusRowId,
                                 onClearFocusRequest = { focusRowId = null },
                                 onLeftHeaderChange = { leftHeader = it },
                                 onRightHeaderChange = { rightHeader = it },
+                                onExtraHeadersChange = { extraHeaders = it },
                                 onRowsChange = { specialRows = it },
+                                onAddColumn = {
+                                    val colNum = extraHeaders.size + 3
+                                    extraHeaders = extraHeaders + "Column $colNum"
+                                    specialRows = specialRows.map { r ->
+                                        r.copy(extras = r.extras + "")
+                                    }
+                                },
+                                onRemoveExtraColumn = { extraIdx ->
+                                    extraHeaders = extraHeaders.filterIndexed { i, _ -> i != extraIdx }
+                                    specialRows = specialRows.map { r ->
+                                        r.copy(extras = r.extras.filterIndexed { i, _ -> i != extraIdx })
+                                    }
+                                },
                                 onAddRowAndFocus = {
-                                    val newRow = SpecialNoteRow()
+                                    val newRow = SpecialNoteRow(
+                                        extras = List(extraHeaders.size) { "" },
+                                    )
                                     specialRows = specialRows + newRow
                                     focusRowId = newRow.id
                                 },
@@ -1012,14 +1079,26 @@ private fun NoteEditorDialog(
 private fun SpecialNoteLedgerEditor(
     leftHeader: String,
     rightHeader: String,
+    extraHeaders: List<String>,
     rows: List<SpecialNoteRow>,
     focusRowId: String?,
     onClearFocusRequest: () -> Unit,
     onLeftHeaderChange: (String) -> Unit,
     onRightHeaderChange: (String) -> Unit,
+    onExtraHeadersChange: (List<String>) -> Unit,
     onRowsChange: (List<SpecialNoteRow>) -> Unit,
+    onAddColumn: () -> Unit,
+    onRemoveExtraColumn: (Int) -> Unit,
     onAddRowAndFocus: () -> Unit,
 ) {
+    val totalCols = 2 + extraHeaders.size
+    val isMultiCol = extraHeaders.isNotEmpty()
+    val tableModifier = if (isMultiCol) {
+        Modifier.horizontalScroll(rememberScrollState())
+    } else {
+        Modifier.fillMaxWidth()
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -1027,11 +1106,11 @@ private fun SpecialNoteLedgerEditor(
             color = SurfaceDark,
             border = BorderStroke(1.dp, BorderSubtle),
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                // Editable Column Headers with crisp center vertical divider
+            Column(modifier = tableModifier) {
+                // Editable Column Headers with crisp vertical dividers
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .let { if (isMultiCol) it else it.fillMaxWidth() }
                         .height(IntrinsicSize.Min)
                         .background(SurfaceElevatedDark),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1048,7 +1127,7 @@ private fun SpecialNoteLedgerEditor(
                         ),
                         cursorBrush = SolidColor(PrimarySky),
                         modifier = Modifier
-                            .weight(1f)
+                            .let { if (isMultiCol) it.width(150.dp) else it.weight(1f) }
                             .padding(horizontal = 8.dp, vertical = 10.dp),
                     )
                     Box(
@@ -1068,21 +1147,62 @@ private fun SpecialNoteLedgerEditor(
                         ),
                         cursorBrush = SolidColor(PrimarySky),
                         modifier = Modifier
-                            .weight(1f)
+                            .let { if (isMultiCol) it.width(150.dp) else it.weight(1f) }
                             .padding(horizontal = 8.dp, vertical = 10.dp),
                     )
+                    extraHeaders.forEachIndexed { extraIdx, hdr ->
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .background(PrimarySky.copy(alpha = 0.45f)),
+                        )
+                        Row(
+                            modifier = Modifier
+                                .width(150.dp)
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            BasicTextField(
+                                value = hdr,
+                                onValueChange = { updated ->
+                                    onExtraHeadersChange(
+                                        extraHeaders.mapIndexed { i, h -> if (i == extraIdx) updated else h },
+                                    )
+                                },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = PrimarySky,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                cursorBrush = SolidColor(PrimarySky),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "×",
+                                color = TextMuted,
+                                fontSize = 14.sp,
+                                modifier = Modifier
+                                    .clickable { onRemoveExtraColumn(extraIdx) }
+                                    .padding(horizontal = 2.dp),
+                            )
+                        }
+                    }
                     Spacer(modifier = Modifier.width(26.dp))
                 }
 
                 // Paired Rows
                 rows.forEachIndexed { index, row ->
-                    val leftFocus = remember(row.id) { FocusRequester() }
-                    val rightFocus = remember(row.id) { FocusRequester() }
+                    val cellRequesters = remember(row.id, totalCols) {
+                        List(totalCols) { FocusRequester() }
+                    }
                     var rowMenuOpen by remember(row.id) { mutableStateOf(false) }
 
                     LaunchedEffect(focusRowId) {
                         if (focusRowId == row.id) {
-                            leftFocus.requestFocus()
+                            cellRequesters.firstOrNull()?.requestFocus()
                             onClearFocusRequest()
                         }
                     }
@@ -1090,7 +1210,7 @@ private fun SpecialNoteLedgerEditor(
                     HorizontalDivider(color = BorderSubtle, thickness = 1.dp)
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .let { if (isMultiCol) it else it.fillMaxWidth() }
                             .height(IntrinsicSize.Min),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1108,89 +1228,83 @@ private fun SpecialNoteLedgerEditor(
                             NoteMiniCheckbox(checked = row.done)
                         }
 
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 8.dp, vertical = 10.dp),
-                        ) {
-                            if (row.left.isEmpty()) {
-                                Text("Item / Offer...", color = TextMuted, fontSize = 13.sp)
+                        for (colIdx in 0 until totalCols) {
+                            if (colIdx > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .fillMaxHeight()
+                                        .background(BorderSubtle),
+                                )
                             }
-                            BasicTextField(
-                                value = row.left,
-                                onValueChange = { updated ->
-                                    val clean = sanitizeNoteInput(row.left, updated)
-                                    onRowsChange(
-                                        rows.map { if (it.id == row.id) it.copy(left = clean) else it },
-                                    )
-                                },
-                                textStyle = TextStyle(
-                                    color = if (row.done) TextMuted else TextPrimary,
-                                    fontSize = 13.sp,
-                                    lineHeight = 18.sp,
-                                    textDecoration = if (row.done) {
-                                        TextDecoration.LineThrough
-                                    } else {
-                                        TextDecoration.None
-                                    },
-                                ),
-                                cursorBrush = SolidColor(PrimarySky),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                                keyboardActions = KeyboardActions(
-                                    onNext = { rightFocus.requestFocus() },
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(leftFocus),
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .fillMaxHeight()
-                                .background(BorderSubtle),
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 8.dp, vertical = 10.dp),
-                        ) {
-                            if (row.right.isEmpty()) {
-                                Text("Action / Time...", color = TextMuted, fontSize = 13.sp)
+                            val cellVal = when (colIdx) {
+                                0 -> row.left
+                                1 -> row.right
+                                else -> row.extras.getOrElse(colIdx - 2) { "" }
                             }
-                            BasicTextField(
-                                value = row.right,
-                                onValueChange = { updated ->
-                                    val clean = sanitizeNoteInput(row.right, updated)
-                                    onRowsChange(
-                                        rows.map { if (it.id == row.id) it.copy(right = clean) else it },
-                                    )
-                                },
-                                textStyle = TextStyle(
-                                    color = if (row.done) TextMuted else TextSecondary,
-                                    fontSize = 13.sp,
-                                    lineHeight = 18.sp,
-                                    textDecoration = if (row.done) {
-                                        TextDecoration.LineThrough
-                                    } else {
-                                        TextDecoration.None
+                            val cellWidthMod = if (isMultiCol) Modifier.width(150.dp) else Modifier.weight(1f)
+                            Box(
+                                modifier = cellWidthMod.padding(horizontal = 8.dp, vertical = 10.dp),
+                            ) {
+                                if (cellVal.isEmpty()) {
+                                    val hint = when (colIdx) {
+                                        0 -> "Item / Offer..."
+                                        1 -> "Action / Time..."
+                                        else -> "${extraHeaders.getOrElse(colIdx - 2) { "Column ${colIdx + 1}" }}..."
+                                    }
+                                    Text(hint, color = TextMuted, fontSize = 13.sp)
+                                }
+                                BasicTextField(
+                                    value = cellVal,
+                                    onValueChange = { updated ->
+                                        val clean = sanitizeNoteInput(cellVal, updated)
+                                        onRowsChange(
+                                            rows.map { r ->
+                                                if (r.id != row.id) {
+                                                    r
+                                                } else when (colIdx) {
+                                                    0 -> r.copy(left = clean)
+                                                    1 -> r.copy(right = clean)
+                                                    else -> {
+                                                        val nextExtras = List(extraHeaders.size) { i ->
+                                                            if (i == colIdx - 2) clean else r.extras.getOrElse(i) { "" }
+                                                        }
+                                                        r.copy(extras = nextExtras)
+                                                    }
+                                                }
+                                            },
+                                        )
                                     },
-                                ),
-                                cursorBrush = SolidColor(PrimarySky),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                                keyboardActions = KeyboardActions(
-                                    onNext = {
-                                        if (index == rows.lastIndex) {
-                                            onAddRowAndFocus()
-                                        }
-                                    },
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(rightFocus),
-                            )
+                                    textStyle = TextStyle(
+                                        color = when {
+                                            row.done -> TextMuted
+                                            colIdx == 0 -> TextPrimary
+                                            else -> TextSecondary
+                                        },
+                                        fontSize = 13.sp,
+                                        lineHeight = 18.sp,
+                                        textDecoration = if (row.done) {
+                                            TextDecoration.LineThrough
+                                        } else {
+                                            TextDecoration.None
+                                        },
+                                    ),
+                                    cursorBrush = SolidColor(PrimarySky),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                    keyboardActions = KeyboardActions(
+                                        onNext = {
+                                            if (colIdx < totalCols - 1) {
+                                                cellRequesters[colIdx + 1].requestFocus()
+                                            } else if (index == rows.lastIndex) {
+                                                onAddRowAndFocus()
+                                            }
+                                        },
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(cellRequesters[colIdx]),
+                                )
+                            }
                         }
 
                         Box(
@@ -1239,7 +1353,11 @@ private fun SpecialNoteLedgerEditor(
                                     onClick = {
                                         rowMenuOpen = false
                                         val remaining = rows.filterNot { it.id == row.id }
-                                        onRowsChange(remaining.ifEmpty { listOf(SpecialNoteRow()) })
+                                        onRowsChange(
+                                            remaining.ifEmpty {
+                                                listOf(SpecialNoteRow(extras = List(extraHeaders.size) { "" }))
+                                            },
+                                        )
                                     },
                                 )
                             }
@@ -1249,25 +1367,49 @@ private fun SpecialNoteLedgerEditor(
             }
         }
 
-        Surface(
-            onClick = onAddRowAndFocus,
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
-            color = SurfaceElevatedDark,
-            border = BorderStroke(1.dp, BorderSubtle),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 11.dp),
-                contentAlignment = Alignment.Center,
+            Surface(
+                onClick = onAddRowAndFocus,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(10.dp),
+                color = SurfaceElevatedDark,
+                border = BorderStroke(1.dp, BorderSubtle),
             ) {
-                Text(
-                    text = "+ Add Row",
-                    color = PrimarySky,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 11.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "+ Add Row",
+                        color = PrimarySky,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onAddColumn,
+                shape = RoundedCornerShape(10.dp),
+                color = SurfaceElevatedDark,
+                border = BorderStroke(1.dp, BorderSubtle),
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "+ Add Column",
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
     }

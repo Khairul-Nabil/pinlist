@@ -50,6 +50,21 @@ const AutoGrowTextarea = forwardRef<
   );
 });
 
+function parseExtraHeaders(body: string | undefined | null): string[] {
+  const trimmed = (body ?? '').trim();
+  if (!trimmed.startsWith('[')) return [];
+  try {
+    const parsed = JSON.parse(trimmed);
+    return Array.isArray(parsed) ? parsed.map((h) => String(h ?? '')) : [];
+  } catch {
+    return [];
+  }
+}
+
+function encodeExtraHeaders(headers: string[]): string {
+  return headers.length === 0 ? '' : JSON.stringify(headers);
+}
+
 function sanitizePastedText(raw: string | undefined | null, collapseNewlines = false): string {
   const cleaned = (raw ?? '')
     .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '')
@@ -266,40 +281,68 @@ export function NotesSection({
                   </div>
                 )}
 
-                {note.note_type === 'special' && (
-                  <div className="ledger-preview">
-                    <div className="ledger-preview-header">
-                      <div className="ledger-cell header">{note.left_header}</div>
-                      <div className="ledger-cell header">{note.right_header}</div>
-                    </div>
-                    {((note.items || []) as SpecialNoteRow[]).slice(0, 4).map((row) => (
-                      <div
-                        key={row.id}
-                        className={`ledger-preview-row ${row.done ? 'done' : ''}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const nextRows = ((note.items || []) as SpecialNoteRow[]).map((r) =>
-                            r.id === row.id ? { ...r, done: !r.done } : r,
-                          );
-                          void onSaveNote({
-                            ...note,
-                            items: nextRows,
-                            updated_at: new Date().toISOString(),
-                          });
-                        }}
-                      >
-                        <div className="ledger-cell">{row.left || '—'}</div>
-                        <div className="ledger-cell ledger-cell-right">
-                          <span>{row.right || '—'}</span>
-                          {row.done && <span className="ledger-done-mark">✓</span>}
+                {note.note_type === 'special' && (() => {
+                  const extraHeaders = parseExtraHeaders(note.body);
+                  const allHeaders = [note.left_header, note.right_header, ...extraHeaders];
+                  const isMultiCol = allHeaders.length > 2;
+                  const rows = (note.items || []) as SpecialNoteRow[];
+                  const previewGridStyle = isMultiCol
+                    ? { gridTemplateColumns: `repeat(${allHeaders.length}, minmax(130px, 1fr))` }
+                    : undefined;
+                  return (
+                    <div className={`ledger-preview ${isMultiCol ? 'multi-col' : ''}`}>
+                      <div className="ledger-preview-inner">
+                        <div className="ledger-preview-header" style={previewGridStyle}>
+                          {allHeaders.map((hdr, colIdx) => (
+                            <div key={colIdx} className="ledger-cell header">
+                              {hdr || `Column ${colIdx + 1}`}
+                            </div>
+                          ))}
                         </div>
+                        {rows.slice(0, 4).map((row) => (
+                          <div
+                            key={row.id}
+                            className={`ledger-preview-row ${row.done ? 'done' : ''}`}
+                            style={previewGridStyle}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const nextRows = rows.map((r) =>
+                                r.id === row.id ? { ...r, done: !r.done } : r,
+                              );
+                              void onSaveNote({
+                                ...note,
+                                items: nextRows,
+                                updated_at: new Date().toISOString(),
+                              });
+                            }}
+                          >
+                            <div className="ledger-cell">{row.left || '—'}</div>
+                            <div className={`ledger-cell ${!isMultiCol ? 'ledger-cell-right' : ''}`}>
+                              <span>{row.right || '—'}</span>
+                              {!isMultiCol && row.done && <span className="ledger-done-mark">✓</span>}
+                            </div>
+                            {extraHeaders.map((_, extraIdx) => {
+                              const val = row.extras?.[extraIdx] ?? '';
+                              const isLast = extraIdx === extraHeaders.length - 1;
+                              return (
+                                <div
+                                  key={extraIdx}
+                                  className={`ledger-cell ${isLast ? 'ledger-cell-right' : ''}`}
+                                >
+                                  <span>{val || '—'}</span>
+                                  {isLast && row.done && <span className="ledger-done-mark">✓</span>}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                    {Array.isArray(note.items) && note.items.length > 4 && (
-                      <div className="ledger-more">+{note.items.length - 4} more rows</div>
-                    )}
-                  </div>
-                )}
+                      {Array.isArray(note.items) && note.items.length > 4 && (
+                        <div className="ledger-more">+{note.items.length - 4} more rows</div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {note.note_type === 'normal' && (
                   <p className={`note-body-preview ${note.body ? '' : 'muted'}`}>
@@ -391,6 +434,9 @@ function NoteEditorModal({
   const [rightHeader, setRightHeader] = useState(
     initialNote.right_header || 'Action / Time / Deadline',
   );
+  const [extraHeaders, setExtraHeaders] = useState<string[]>(() =>
+    initialNote.note_type === 'special' ? parseExtraHeaders(initialNote.body) : [],
+  );
   const [checklistItems, setChecklistItems] = useState<ChecklistNoteItem[]>(() => {
     if (initialNote.note_type !== 'checklist') return [{ id: makeId(), text: '', done: false }];
     const raw = (initialNote.items || []) as ChecklistNoteItem[];
@@ -407,8 +453,7 @@ function NoteEditorModal({
   const [saving, setSaving] = useState(false);
 
   const checklistInputRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
-  const ledgerLeftRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
-  const ledgerRightRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const ledgerCellRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
   const [hasPersistedOnce, setHasPersistedOnce] = useState(!isNew);
   const skipAutoSaveRef = useRef(false);
@@ -419,12 +464,16 @@ function NoteEditorModal({
     if (initialNote.note_type === 'checklist') {
       checklistInputRefs.current[pendingFocusId]?.focus();
     } else if (initialNote.note_type === 'special') {
-      ledgerLeftRefs.current[pendingFocusId]?.focus();
+      ledgerCellRefs.current[`${pendingFocusId}:0`]?.focus();
     }
     setPendingFocusId(null);
   }, [pendingFocusId, initialNote.note_type, checklistItems, specialRows]);
 
   const buildUpdatedNote = useCallback((): NoteRow => {
+    const cleanedExtraHeaders =
+      initialNote.note_type === 'special'
+        ? extraHeaders.map((h, i) => sanitizePastedText(h, true) || `Column ${i + 3}`)
+        : [];
     const nextItems =
       initialNote.note_type === 'checklist'
         ? checklistItems
@@ -432,28 +481,52 @@ function NoteEditorModal({
             .filter((item, idx, arr) => item.text !== '' || arr.length === 1 || idx === 0)
         : initialNote.note_type === 'special'
           ? specialRows
-              .map((row) => ({
-                ...row,
-                left: sanitizePastedText(row.left),
-                right: sanitizePastedText(row.right),
-              }))
+              .map((row) => {
+                const extras = cleanedExtraHeaders.map((_, idx) =>
+                  sanitizePastedText(row.extras?.[idx] ?? ''),
+                );
+                const base: SpecialNoteRow = {
+                  id: row.id,
+                  left: sanitizePastedText(row.left),
+                  right: sanitizePastedText(row.right),
+                  done: row.done,
+                };
+                return extras.length > 0 ? { ...base, extras } : base;
+              })
               .filter(
                 (row, idx, arr) =>
-                  row.left !== '' || row.right !== '' || arr.length === 1 || idx === 0,
+                  row.left !== '' ||
+                  row.right !== '' ||
+                  (row.extras?.some((c) => c !== '') ?? false) ||
+                  arr.length === 1 ||
+                  idx === 0,
               )
           : [];
 
     return {
       ...initialNote,
       title: sanitizePastedText(title, true),
-      body: sanitizePastedText(body),
+      body:
+        initialNote.note_type === 'special'
+          ? encodeExtraHeaders(cleanedExtraHeaders)
+          : sanitizePastedText(body),
       items: nextItems,
       left_header: sanitizePastedText(leftHeader, true) || 'Topic / Item / Offer',
       right_header: sanitizePastedText(rightHeader, true) || 'Action / Time / Deadline',
       is_pinned: isPinned,
       updated_at: new Date().toISOString(),
     };
-  }, [initialNote, title, body, checklistItems, specialRows, leftHeader, rightHeader, isPinned]);
+  }, [
+    initialNote,
+    title,
+    body,
+    checklistItems,
+    specialRows,
+    leftHeader,
+    rightHeader,
+    extraHeaders,
+    isPinned,
+  ]);
 
   const hasMeaningfulContent = useCallback(
     (note: NoteRow): boolean => {
@@ -463,7 +536,11 @@ function NoteEditorModal({
       }
       if (note.note_type === 'special') {
         return (note.items as SpecialNoteRow[]).some(
-          (r) => r.left !== '' || r.right !== '' || r.done,
+          (r) =>
+            r.left !== '' ||
+            r.right !== '' ||
+            (r.extras?.some((c) => c !== '') ?? false) ||
+            r.done,
         );
       }
       return false;
@@ -492,7 +569,7 @@ function NoteEditorModal({
       flushRef.current();
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [title, body, isPinned, leftHeader, rightHeader, checklistItems, specialRows]);
+  }, [title, body, isPinned, leftHeader, rightHeader, extraHeaders, checklistItems, specialRows]);
 
   useEffect(() => {
     function handlePageHideOrUnload() {
@@ -539,9 +616,47 @@ function NoteEditorModal({
   }
 
   function addSpecialRow() {
-    const newRow: SpecialNoteRow = { id: makeId(), left: '', right: '', done: false };
+    const newRow: SpecialNoteRow = {
+      id: makeId(),
+      left: '',
+      right: '',
+      extras: extraHeaders.map(() => ''),
+      done: false,
+    };
     setSpecialRows((prev) => [...prev, newRow]);
     setPendingFocusId(newRow.id);
+  }
+
+  function addSpecialColumn() {
+    const colNum = extraHeaders.length + 3;
+    setExtraHeaders((prev) => [...prev, `Column ${colNum}`]);
+    setSpecialRows((prev) =>
+      prev.map((row) => ({ ...row, extras: [...(row.extras ?? []), ''] })),
+    );
+  }
+
+  function removeSpecialColumn(extraIdx: number) {
+    setExtraHeaders((prev) => prev.filter((_, i) => i !== extraIdx));
+    setSpecialRows((prev) =>
+      prev.map((row) => ({
+        ...row,
+        extras: (row.extras ?? []).filter((_, i) => i !== extraIdx),
+      })),
+    );
+  }
+
+  function updateSpecialCell(rowId: string, colIdx: number, val: string) {
+    setSpecialRows((prev) =>
+      prev.map((row) => {
+        if (row.id !== rowId) return row;
+        if (colIdx === 0) return { ...row, left: val };
+        if (colIdx === 1) return { ...row, right: val };
+        const extraIdx = colIdx - 2;
+        const nextExtras = extraHeaders.map((_, i) => row.extras?.[i] ?? '');
+        nextExtras[extraIdx] = val;
+        return { ...row, extras: nextExtras };
+      }),
+    );
   }
 
   function moveSpecialRow(idx: number, delta: number) {
@@ -555,9 +670,14 @@ function NoteEditorModal({
     });
   }
 
+  const isMultiColumnSpecial = initialNote.note_type === 'special' && extraHeaders.length > 0;
+
   return (
     <div className="modal-backdrop" onClick={handleDismiss}>
-      <div className="modal-card editor-modal" onClick={(e) => e.stopPropagation()}>
+      <div
+        className={`modal-card editor-modal ${isMultiColumnSpecial ? 'wide' : ''}`}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="editor-topbar">
           <button type="button" className="text-btn" onClick={handleDismiss}>
             Close
@@ -724,162 +844,200 @@ function NoteEditorModal({
           </div>
         )}
 
-        {initialNote.note_type === 'special' && (
-          <div className="ledger-editor-wrap">
-            <div className="ledger-table">
-              <div className="ledger-grid-row ledger-header-row">
-                <div className="ledger-check-col" />
-                <div className="ledger-col-left">
-                  <input
-                    type="text"
-                    className="ledger-header-input"
-                    value={leftHeader}
-                    onChange={(e) => setLeftHeader(e.target.value)}
-                    onPaste={(e) => applyCleanPaste(e, leftHeader, setLeftHeader, true)}
-                    placeholder="Left column header"
-                  />
+        {initialNote.note_type === 'special' && (() => {
+          const totalCols = 2 + extraHeaders.length;
+          const isMultiCol = extraHeaders.length > 0;
+          const gridStyle = isMultiCol
+            ? { gridTemplateColumns: `28px repeat(${totalCols}, minmax(150px, 1fr)) 62px` }
+            : undefined;
+          return (
+            <div className="ledger-editor-wrap">
+              <div className={`ledger-table ${isMultiCol ? 'multi-col' : ''}`}>
+                <div className="ledger-table-inner">
+                  <div className="ledger-grid-row ledger-header-row" style={gridStyle}>
+                    <div className="ledger-check-col" />
+                    <div className="ledger-col">
+                      <input
+                        type="text"
+                        className="ledger-header-input"
+                        value={leftHeader}
+                        onChange={(e) => setLeftHeader(e.target.value)}
+                        onPaste={(e) => applyCleanPaste(e, leftHeader, setLeftHeader, true)}
+                        placeholder="Column 1"
+                      />
+                    </div>
+                    <div className="ledger-col">
+                      <input
+                        type="text"
+                        className="ledger-header-input"
+                        value={rightHeader}
+                        onChange={(e) => setRightHeader(e.target.value)}
+                        onPaste={(e) => applyCleanPaste(e, rightHeader, setRightHeader, true)}
+                        placeholder="Column 2"
+                      />
+                    </div>
+                    {extraHeaders.map((hdr, extraIdx) => (
+                      <div key={extraIdx} className="ledger-col ledger-extra-header-cell">
+                        <input
+                          type="text"
+                          className="ledger-header-input"
+                          value={hdr}
+                          onChange={(e) =>
+                            setExtraHeaders((prev) =>
+                              prev.map((h, i) => (i === extraIdx ? e.target.value : h)),
+                            )
+                          }
+                          onPaste={(e) =>
+                            applyCleanPaste(e, hdr, (next) =>
+                              setExtraHeaders((prev) =>
+                                prev.map((h, i) => (i === extraIdx ? next : h)),
+                              ), true,
+                            )
+                          }
+                          placeholder={`Column ${extraIdx + 3}`}
+                        />
+                        <button
+                          type="button"
+                          className="ledger-col-remove-btn"
+                          onClick={() => removeSpecialColumn(extraIdx)}
+                          aria-label="Remove column"
+                          title="Remove column"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                    <div className="ledger-actions-col" />
+                  </div>
+
+                  {specialRows.map((row, idx) => {
+                    const rowValues = [
+                      row.left,
+                      row.right,
+                      ...extraHeaders.map((_, i) => row.extras?.[i] ?? ''),
+                    ];
+                    return (
+                      <div
+                        key={row.id}
+                        className={`ledger-grid-row ${row.done ? 'done' : ''}`}
+                        style={gridStyle}
+                      >
+                        <div className="ledger-check-col">
+                          <button
+                            type="button"
+                            className={`mini-checkbox ${row.done ? 'checked' : ''}`}
+                            onClick={() =>
+                              setSpecialRows((prev) =>
+                                prev.map((r) => (r.id === row.id ? { ...r, done: !r.done } : r)),
+                              )
+                            }
+                            aria-label="Toggle row done"
+                          >
+                            {row.done && <CheckMarkSvg />}
+                          </button>
+                        </div>
+
+                        {rowValues.map((cellVal, colIdx) => (
+                          <div key={colIdx} className="ledger-col">
+                            <AutoGrowTextarea
+                              ref={(el) => {
+                                ledgerCellRefs.current[`${row.id}:${colIdx}`] = el;
+                              }}
+                              rows={2}
+                              className={`ledger-cell-textarea ${colIdx > 0 ? 'secondary' : ''} ${row.done ? 'done' : ''}`}
+                              placeholder={
+                                colIdx === 0
+                                  ? 'Topic / Item / Offer...'
+                                  : colIdx === 1
+                                    ? 'Action / Time / Deadline...'
+                                    : `${extraHeaders[colIdx - 2] || `Column ${colIdx + 1}`}...`
+                              }
+                              value={cellVal}
+                              onChange={(e) => updateSpecialCell(row.id, colIdx, e.target.value)}
+                              onPaste={(e) =>
+                                applyCleanPaste(e, cellVal, (next) =>
+                                  updateSpecialCell(row.id, colIdx, next),
+                                )
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && !e.shiftKey) {
+                                  e.preventDefault();
+                                  if (colIdx < totalCols - 1) {
+                                    ledgerCellRefs.current[`${row.id}:${colIdx + 1}`]?.focus();
+                                  } else if (idx === specialRows.length - 1) {
+                                    addSpecialRow();
+                                  } else {
+                                    ledgerCellRefs.current[`${specialRows[idx + 1].id}:0`]?.focus();
+                                  }
+                                }
+                              }}
+                            />
+                          </div>
+                        ))}
+
+                        <div className="ledger-actions-col">
+                          <button
+                            type="button"
+                            className="ledger-mini-btn"
+                            disabled={idx === 0}
+                            onClick={() => moveSpecialRow(idx, -1)}
+                            aria-label="Move row up"
+                            title="Move up"
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            className="ledger-mini-btn"
+                            disabled={idx === specialRows.length - 1}
+                            onClick={() => moveSpecialRow(idx, 1)}
+                            aria-label="Move row down"
+                            title="Move down"
+                          >
+                            ↓
+                          </button>
+                          <button
+                            type="button"
+                            className="ledger-mini-btn danger"
+                            onClick={() =>
+                              setSpecialRows((prev) => {
+                                const next = prev.filter((r) => r.id !== row.id);
+                                return next.length > 0
+                                  ? next
+                                  : [
+                                      {
+                                        id: makeId(),
+                                        left: '',
+                                        right: '',
+                                        extras: extraHeaders.map(() => ''),
+                                        done: false,
+                                      },
+                                    ];
+                              })
+                            }
+                            aria-label="Delete row"
+                            title="Delete row"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-                <div className="ledger-col-right">
-                  <input
-                    type="text"
-                    className="ledger-header-input"
-                    value={rightHeader}
-                    onChange={(e) => setRightHeader(e.target.value)}
-                    onPaste={(e) => applyCleanPaste(e, rightHeader, setRightHeader, true)}
-                    placeholder="Right column header"
-                  />
-                </div>
-                <div className="ledger-actions-col" />
               </div>
 
-              {specialRows.map((row, idx) => (
-                <div key={row.id} className={`ledger-grid-row ${row.done ? 'done' : ''}`}>
-                  <div className="ledger-check-col">
-                    <button
-                      type="button"
-                      className={`mini-checkbox ${row.done ? 'checked' : ''}`}
-                      onClick={() =>
-                        setSpecialRows((prev) =>
-                          prev.map((r) => (r.id === row.id ? { ...r, done: !r.done } : r)),
-                        )
-                      }
-                      aria-label="Toggle row done"
-                    >
-                      {row.done && <CheckMarkSvg />}
-                    </button>
-                  </div>
-
-                  <div className="ledger-col-left">
-                    <AutoGrowTextarea
-                      ref={(el) => {
-                        ledgerLeftRefs.current[row.id] = el;
-                      }}
-                      rows={2}
-                      className={`ledger-cell-textarea ${row.done ? 'done' : ''}`}
-                      placeholder="Topic / Item / Offer..."
-                      value={row.left}
-                      onChange={(e) =>
-                        setSpecialRows((prev) =>
-                          prev.map((r) => (r.id === row.id ? { ...r, left: e.target.value } : r)),
-                        )
-                      }
-                      onPaste={(e) =>
-                        applyCleanPaste(e, row.left, (next) =>
-                          setSpecialRows((prev) =>
-                            prev.map((r) => (r.id === row.id ? { ...r, left: next } : r)),
-                          ),
-                        )
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault();
-                          ledgerRightRefs.current[row.id]?.focus();
-                        }
-                      }}
-                    />
-                  </div>
-
-                  <div className="ledger-col-right">
-                    <AutoGrowTextarea
-                      ref={(el) => {
-                        ledgerRightRefs.current[row.id] = el;
-                      }}
-                      rows={2}
-                      className={`ledger-cell-textarea right ${row.done ? 'done' : ''}`}
-                      placeholder="Action / Time / Deadline..."
-                      value={row.right}
-                      onChange={(e) =>
-                        setSpecialRows((prev) =>
-                          prev.map((r) => (r.id === row.id ? { ...r, right: e.target.value } : r)),
-                        )
-                      }
-                      onPaste={(e) =>
-                        applyCleanPaste(e, row.right, (next) =>
-                          setSpecialRows((prev) =>
-                            prev.map((r) => (r.id === row.id ? { ...r, right: next } : r)),
-                          ),
-                        )
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault();
-                          if (idx === specialRows.length - 1) {
-                            addSpecialRow();
-                          } else {
-                            ledgerLeftRefs.current[specialRows[idx + 1].id]?.focus();
-                          }
-                        }
-                      }}
-                    />
-                  </div>
-
-                  <div className="ledger-actions-col">
-                    <button
-                      type="button"
-                      className="ledger-mini-btn"
-                      disabled={idx === 0}
-                      onClick={() => moveSpecialRow(idx, -1)}
-                      aria-label="Move row up"
-                      title="Move up"
-                    >
-                      ↑
-                    </button>
-                    <button
-                      type="button"
-                      className="ledger-mini-btn"
-                      disabled={idx === specialRows.length - 1}
-                      onClick={() => moveSpecialRow(idx, 1)}
-                      aria-label="Move row down"
-                      title="Move down"
-                    >
-                      ↓
-                    </button>
-                    <button
-                      type="button"
-                      className="ledger-mini-btn danger"
-                      onClick={() =>
-                        setSpecialRows((prev) => {
-                          const next = prev.filter((r) => r.id !== row.id);
-                          return next.length > 0
-                            ? next
-                            : [{ id: makeId(), left: '', right: '', done: false }];
-                        })
-                      }
-                      aria-label="Delete row"
-                      title="Delete row"
-                    >
-                      ×
-                    </button>
-                  </div>
-                </div>
-              ))}
+              <div className="ledger-footer-actions">
+                <button type="button" className="ledger-add-row-btn" onClick={addSpecialRow}>
+                  + Add Row
+                </button>
+                <button type="button" className="ledger-add-col-btn" onClick={addSpecialColumn}>
+                  + Add Column
+                </button>
+              </div>
             </div>
-
-            <button type="button" className="ledger-add-row-btn" onClick={addSpecialRow}>
-              + Add Row
-            </button>
-          </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   );

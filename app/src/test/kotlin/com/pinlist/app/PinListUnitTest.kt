@@ -27,8 +27,27 @@ class PinListUnitTest {
 
     @Test
     fun versionConfigMatchesReleaseTarget() {
-        assertEquals(18, BuildConfig.VERSION_CODE)
-        assertEquals("1.5.6", BuildConfig.VERSION_NAME)
+        assertEquals(19, BuildConfig.VERSION_CODE)
+        assertEquals("1.5.7", BuildConfig.VERSION_NAME)
+    }
+
+    @Test
+    fun specialNoteSupportsMultiColumnExtrasAndHeaders() {
+        val extraHeaders = listOf("Budget", "Status")
+        val encodedHeaders = NoteItemsCodec.encodeExtraHeaders(extraHeaders)
+        assertEquals(extraHeaders, NoteItemsCodec.parseExtraHeaders(encodedHeaders))
+
+        val rows = listOf(
+            SpecialNoteRow(
+                id = "r1",
+                left = "Campaign A",
+                right = "Ad Set 1",
+                extras = listOf("$20/day", "Active"),
+                done = false,
+            ),
+        )
+        val encodedRows = NoteItemsCodec.encodeSpecialRows(rows)
+        assertEquals(rows, NoteItemsCodec.parseSpecialRows(encodedRows))
     }
 
     @Test
