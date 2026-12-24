@@ -11,8 +11,13 @@ const AutoGrowTextarea = forwardRef<
   const syncHeight = useCallback(() => {
     const el = innerRef.current;
     if (!el) return;
+    const scroller = el.closest('.editor-scroll-area');
+    const savedScrollTop = scroller ? scroller.scrollTop : 0;
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight}px`;
+    if (scroller && scroller.scrollTop !== savedScrollTop) {
+      scroller.scrollTop = savedScrollTop;
+    }
   }, []);
 
   useLayoutEffect(() => {
@@ -33,10 +38,6 @@ const AutoGrowTextarea = forwardRef<
           forwardedRef(el);
         } else if (forwardedRef) {
           forwardedRef.current = el;
-        }
-        if (el) {
-          el.style.height = 'auto';
-          el.style.height = `${el.scrollHeight}px`;
         }
       }}
       rows={rows}
@@ -956,11 +957,12 @@ function NoteEditorModal({
           }}
         />
 
+        <div className="editor-scroll-area">
         {initialNote.note_type === 'normal' && (
-          <AutoGrowTextarea
+          <textarea
             className="editor-body-textarea"
             placeholder="Write your note..."
-            rows={10}
+            rows={14}
             value={body}
             onChange={(e) => setBody(e.target.value)}
             onPaste={(e) => applyCleanPaste(e, body, setBody)}
@@ -1268,6 +1270,7 @@ function NoteEditorModal({
             </div>
           );
         })()}
+        </div>
       </div>
     </div>
   );
