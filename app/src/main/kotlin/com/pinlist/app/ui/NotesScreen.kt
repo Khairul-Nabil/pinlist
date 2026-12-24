@@ -1,9 +1,16 @@
 package com.pinlist.app.ui
 
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +28,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -43,8 +51,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -52,6 +62,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,13 +71,20 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.pinlist.app.data.ChecklistNoteItem
@@ -91,18 +109,57 @@ fun NotesTabContent(
     notes: List<NoteEntity>,
     onSaveNote: (NoteEntity) -> Unit,
     onTogglePinned: (Long) -> Unit,
+    onMoveNoteUp: (Long) -> Unit,
+    onMoveNoteDown: (Long) -> Unit,
+    onReorderNotes: (List<Long>) -> Unit,
     onDeleteNote: (Long, String) -> Unit,
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showTypeChooser by remember { mutableStateOf(false) }
     var editingNote by remember { mutableStateOf<NoteEntity?>(null) }
 
-    val filteredNotes = remember(notes, searchQuery) {
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
+
+    var dragNotes by remember { mutableStateOf<List<NoteEntity>?>(null) }
+    var pendingReorderIds by remember { mutableStateOf<List<Long>?>(null) }
+    var draggingNoteId by remember { mutableStateOf<Long?>(null) }
+    var elevatedNoteId by remember { mutableStateOf<Long?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(notes) {
+        val pending = pendingReorderIds
+        if (pending != null && notes.map { it.id } == pending) {
+            pendingReorderIds = null
+            dragNotes = null
+        } else if (pending == null && draggingNoteId == null) {
+            dragNotes = null
+        }
+    }
+
+    fun elevateBriefly(noteId: Long) {
+        elevatedNoteId = noteId
+        coroutineScope.launch {
+            delay(320L)
+            if (elevatedNoteId == noteId && draggingNoteId != noteId) {
+                elevatedNoteId = null
+            }
+        }
+    }
+
+    val isSearching = searchQuery.isNotBlank()
+    val baseNotes = if (!isSearching) (dragNotes ?: notes) else notes
+    val latestNotes by rememberUpdatedState(notes)
+    val latestOnReorderNotes by rememberUpdatedState(onReorderNotes)
+
+    val filteredNotes = remember(baseNotes, searchQuery) {
         val q = searchQuery.trim().lowercase()
         if (q.isEmpty()) {
-            notes
+            baseNotes
         } else {
-            notes.filter { note ->
+            baseNotes.filter { note ->
                 note.title.lowercase().contains(q) ||
                     note.body.lowercase().contains(q) ||
                     note.leftHeader.lowercase().contains(q) ||
@@ -117,7 +174,8 @@ fun NotesTabContent(
             onDismiss = { showTypeChooser = false },
             onSelect = { noteType ->
                 showTypeChooser = false
-                editingNote = createBlankNote(noteType, nextSortOrder = notes.size)
+                val minOrder = notes.filter { !it.isPinned }.minOfOrNull { it.sortOrder } ?: 0
+                editingNote = createBlankNote(noteType, nextSortOrder = minOrder - 1)
             },
         )
     }
@@ -139,6 +197,7 @@ fun NotesTabContent(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -228,11 +287,158 @@ fun NotesTabContent(
                 }
             }
         } else {
-            items(filteredNotes, key = { "${it.id}_${it.remoteId}" }) { note ->
+            itemsIndexed(
+                items = filteredNotes,
+                key = { _, note -> "note_${note.id}" },
+            ) { index, note ->
+                val isDragging = !isSearching && draggingNoteId == note.id
+                val isElevated = !isSearching && (isDragging || elevatedNoteId == note.id)
+                val scale by animateFloatAsState(
+                    targetValue = when {
+                        isDragging -> 1.03f
+                        isElevated -> 1.015f
+                        else -> 1f
+                    },
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                    label = "note_drag_scale",
+                )
+                val elevation by animateDpAsState(
+                    targetValue = when {
+                        isDragging -> 12.dp
+                        isElevated -> 6.dp
+                        else -> 0.dp
+                    },
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                    label = "note_drag_elevation",
+                )
+
+                val dragModifier = Modifier
+                    .zIndex(if (isElevated) 10f else 0f)
+                    .graphicsLayer {
+                        translationY = if (isDragging) dragOffsetY else 0f
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .let { base ->
+                        if (isDragging) base
+                        else base.animateItem(
+                            fadeOutSpec = null,
+                            placementSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                        )
+                    }
+                    .let { base ->
+                        if (isSearching) {
+                            base
+                        } else {
+                            base.pointerInput(note.id, note.isPinned) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        dragNotes = dragNotes ?: latestNotes
+                                        pendingReorderIds = null
+                                        draggingNoteId = note.id
+                                        elevatedNoteId = note.id
+                                        dragOffsetY = 0f
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragOffsetY += dragAmount.y
+
+                                        val currentList = dragNotes ?: return@detectDragGesturesAfterLongPress
+                                        val visibleItems = listState.layoutInfo.visibleItemsInfo
+                                        val draggedItem = visibleItems.firstOrNull {
+                                            it.key == "note_${note.id}"
+                                        } ?: return@detectDragGesturesAfterLongPress
+
+                                        val draggedCenterY = draggedItem.offset + dragOffsetY + draggedItem.size / 2f
+                                        val targetItem = visibleItems.firstOrNull { item ->
+                                            val keyStr = item.key as? String ?: return@firstOrNull false
+                                            if (!keyStr.startsWith("note_") || keyStr == draggedItem.key) {
+                                                return@firstOrNull false
+                                            }
+                                            val tid = keyStr.removePrefix("note_").toLongOrNull() ?: return@firstOrNull false
+                                            val candidate = currentList.firstOrNull { it.id == tid } ?: return@firstOrNull false
+                                            candidate.isPinned == note.isPinned &&
+                                                draggedCenterY in item.offset.toFloat()..(item.offset + item.size).toFloat()
+                                        }
+
+                                        if (targetItem != null) {
+                                            val targetId = (targetItem.key as String).removePrefix("note_").toLongOrNull()
+                                            val fromIndex = currentList.indexOfFirst { it.id == note.id }
+                                            val toIndex = if (targetId != null) {
+                                                currentList.indexOfFirst { it.id == targetId }
+                                            } else {
+                                                -1
+                                            }
+                                            if (fromIndex != -1 && toIndex != -1 && fromIndex != toIndex) {
+                                                dragNotes = currentList.toMutableList().apply {
+                                                    add(toIndex, removeAt(fromIndex))
+                                                }
+                                                dragOffsetY -= (targetItem.offset - draggedItem.offset).toFloat()
+                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            }
+                                        }
+
+                                        val viewportStart = listState.layoutInfo.viewportStartOffset
+                                        val viewportEnd = listState.layoutInfo.viewportEndOffset
+                                        val topEdge = draggedItem.offset + dragOffsetY
+                                        val bottomEdge = topEdge + draggedItem.size
+                                        if (topEdge < viewportStart + 110f) {
+                                            coroutineScope.launch { listState.scrollBy(-14f) }
+                                        } else if (bottomEdge > viewportEnd - 110f) {
+                                            coroutineScope.launch { listState.scrollBy(14f) }
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        val finalIds = dragNotes?.map { it.id }
+                                        draggingNoteId = null
+                                        dragOffsetY = 0f
+                                        elevateBriefly(note.id)
+                                        if (finalIds != null) {
+                                            pendingReorderIds = finalIds
+                                            latestOnReorderNotes(finalIds)
+                                        } else {
+                                            dragNotes = null
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        draggingNoteId = null
+                                        dragOffsetY = 0f
+                                        dragNotes = null
+                                        pendingReorderIds = null
+                                        elevatedNoteId = null
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                val canMoveUp = !isSearching && index > 0 && filteredNotes[index - 1].isPinned == note.isPinned
+                val canMoveDown = !isSearching && index < filteredNotes.lastIndex && filteredNotes[index + 1].isPinned == note.isPinned
+
                 NoteCard(
+                    modifier = dragModifier,
                     note = note,
+                    shadowElevation = elevation,
+                    canMoveUp = canMoveUp,
+                    canMoveDown = canMoveDown,
                     onClick = { editingNote = note },
                     onTogglePinned = { onTogglePinned(note.id) },
+                    onMoveUp = {
+                        dragNotes = null
+                        pendingReorderIds = null
+                        elevateBriefly(note.id)
+                        onMoveNoteUp(note.id)
+                    },
+                    onMoveDown = {
+                        dragNotes = null
+                        pendingReorderIds = null
+                        elevateBriefly(note.id)
+                        onMoveNoteDown(note.id)
+                    },
                     onDelete = { onDeleteNote(note.id, note.remoteId) },
                     onQuickUpdate = onSaveNote,
                 )
@@ -322,20 +528,27 @@ private fun NoteTypeOptionCard(
 
 @Composable
 private fun NoteCard(
+    modifier: Modifier = Modifier,
     note: NoteEntity,
+    shadowElevation: Dp = 0.dp,
+    canMoveUp: Boolean = false,
+    canMoveDown: Boolean = false,
     onClick: () -> Unit,
     onTogglePinned: () -> Unit,
+    onMoveUp: () -> Unit = {},
+    onMoveDown: () -> Unit = {},
     onDelete: () -> Unit,
     onQuickUpdate: (NoteEntity) -> Unit,
 ) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = if (note.isPinned) SurfaceElevatedDark else SurfaceDark,
+        color = if (note.isPinned || shadowElevation > 0.dp) SurfaceElevatedDark else SurfaceDark,
+        shadowElevation = shadowElevation,
         border = BorderStroke(
             width = 1.dp,
-            color = if (note.isPinned) PrimarySky.copy(alpha = 0.45f) else BorderSubtle,
+            color = if (note.isPinned || shadowElevation > 0.dp) PrimarySky.copy(alpha = 0.5f) else BorderSubtle,
         ),
     ) {
         Column(
@@ -345,7 +558,7 @@ private fun NoteCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = note.title.ifBlank { "Untitled" },
@@ -353,6 +566,24 @@ private fun NoteCard(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "↑",
+                    color = if (canMoveUp) TextSecondary else TextMuted.copy(alpha = 0.35f),
+                    fontSize = 14.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(enabled = canMoveUp, onClick = onMoveUp)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+                Text(
+                    text = "↓",
+                    color = if (canMoveDown) TextSecondary else TextMuted.copy(alpha = 0.35f),
+                    fontSize = 14.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(enabled = canMoveDown, onClick = onMoveDown)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
                 Text(
                     text = if (note.isPinned) "Pinned" else "Pin",

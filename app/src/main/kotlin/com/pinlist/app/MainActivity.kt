@@ -118,6 +118,9 @@ class MainActivity : ComponentActivity() {
                     onDeleteTask = viewModel::deleteTask,
                     onSaveNote = viewModel::saveNote,
                     onToggleNotePinned = viewModel::toggleNotePinned,
+                    onMoveNoteUp = viewModel::moveNoteUp,
+                    onMoveNoteDown = viewModel::moveNoteDown,
+                    onReorderNotes = viewModel::reorderNotes,
                     onDeleteNote = viewModel::deleteNote,
                     onTogglePinning = viewModel::setPinningEnabled,
                     onSignInWithGitHub = {

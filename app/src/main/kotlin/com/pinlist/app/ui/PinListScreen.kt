@@ -135,6 +135,9 @@ fun PinListScreen(
     onDeleteTask: (Long) -> Unit,
     onSaveNote: (NoteEntity) -> Unit,
     onToggleNotePinned: (Long) -> Unit,
+    onMoveNoteUp: (Long) -> Unit,
+    onMoveNoteDown: (Long) -> Unit,
+    onReorderNotes: (List<Long>) -> Unit,
     onDeleteNote: (Long, String) -> Unit,
     onTogglePinning: (Boolean) -> Unit,
     onSignInWithGitHub: () -> Unit,
@@ -274,6 +277,9 @@ fun PinListScreen(
                 notes = uiState.notes,
                 onSaveNote = onSaveNote,
                 onTogglePinned = onToggleNotePinned,
+                onMoveNoteUp = onMoveNoteUp,
+                onMoveNoteDown = onMoveNoteDown,
+                onReorderNotes = onReorderNotes,
                 onDeleteNote = onDeleteNote,
             )
         } else {

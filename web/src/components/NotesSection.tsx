@@ -115,6 +115,9 @@ interface NotesSectionProps {
   userId: string;
   onSaveNote: (note: NoteRow) => Promise<void>;
   onTogglePinned: (note: NoteRow) => Promise<void>;
+  onReorderNotes: (reorderedGroup: NoteRow[]) => Promise<void>;
+  onPreviewNotesOrder: (reorderedGroup: NoteRow[]) => void;
+  onDragActiveChange: (active: boolean) => void;
   onDeleteNote: (noteId: string) => Promise<void>;
 }
 
@@ -123,12 +126,34 @@ export function NotesSection({
   userId,
   onSaveNote,
   onTogglePinned,
+  onReorderNotes,
+  onPreviewNotesOrder,
+  onDragActiveChange,
   onDeleteNote,
 }: NotesSectionProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [chooserOpen, setChooserOpen] = useState(false);
   const [editingNote, setEditingNote] = useState<NoteRow | null>(null);
   const [isNewNote, setIsNewNote] = useState(false);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [elevatedId, setElevatedId] = useState<string | null>(null);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+
+  const noteCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const prevTopsRef = useRef<Record<string, number>>({});
+  const holdTimerRef = useRef<number | null>(null);
+  const dragStateRef = useRef<{
+    active: boolean;
+    id: string;
+    isPinned: boolean;
+    startY: number;
+    pointerId: number;
+  } | null>(null);
+  const suppressNextOpenRef = useRef(false);
+  const notesRef = useRef<NoteRow[]>(notes);
+  notesRef.current = notes;
+
+  const isSearching = searchQuery.trim() !== '';
 
   const filteredNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -145,9 +170,160 @@ export function NotesSection({
     });
   }, [notes, searchQuery]);
 
+  const orderSignature = useMemo(() => filteredNotes.map((n) => n.id).join(','), [filteredNotes]);
+
+  useLayoutEffect(() => {
+    const newTops: Record<string, number> = {};
+    for (const note of filteredNotes) {
+      const el = noteCardRefs.current[note.id];
+      if (!el) continue;
+      const newTop = el.getBoundingClientRect().top;
+      newTops[note.id] = newTop;
+
+      if (draggingId === note.id) continue;
+      const prevTop = prevTopsRef.current[note.id];
+      if (prevTop !== undefined && Math.abs(prevTop - newTop) > 1) {
+        const delta = prevTop - newTop;
+        el.style.transition = 'none';
+        el.style.transform = `translateY(${delta}px)`;
+        el.getBoundingClientRect();
+        el.style.transition = 'transform 220ms cubic-bezier(0.2, 0, 0, 1)';
+        el.style.transform = '';
+      }
+    }
+    prevTopsRef.current = newTops;
+  }, [orderSignature, filteredNotes, draggingId]);
+
+  function cancelHoldTimer() {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  }
+
+  function handleNotePointerDown(e: React.PointerEvent<HTMLDivElement>, note: NoteRow) {
+    if (isSearching || editingNote !== null) return;
+    if ((e.target as HTMLElement).closest('button, input, textarea, .note-checklist-preview-row, .ledger-preview-row')) {
+      return;
+    }
+    if (e.button !== 0) return;
+
+    const cardEl = e.currentTarget;
+    const pointerId = e.pointerId;
+    const startY = e.clientY;
+    cancelHoldTimer();
+
+    dragStateRef.current = {
+      active: false,
+      id: note.id,
+      isPinned: note.is_pinned,
+      startY,
+      pointerId,
+    };
+
+    holdTimerRef.current = window.setTimeout(() => {
+      const current = dragStateRef.current;
+      if (!current || current.id !== note.id) return;
+      current.active = true;
+      suppressNextOpenRef.current = true;
+      onDragActiveChange(true);
+      try {
+        cardEl.setPointerCapture(pointerId);
+      } catch {
+        // Ignore if pointer already released
+      }
+      setDraggingId(note.id);
+      setDragOffsetY(0);
+    }, 160);
+  }
+
+  function handleNotePointerMove(e: React.PointerEvent<HTMLDivElement>, note: NoteRow) {
+    const state = dragStateRef.current;
+    if (!state || state.id !== note.id) return;
+
+    if (!state.active) {
+      if (Math.abs(e.clientY - state.startY) > 10) {
+        cancelHoldTimer();
+        dragStateRef.current = null;
+      }
+      return;
+    }
+
+    const deltaY = e.clientY - state.startY;
+    setDragOffsetY(deltaY);
+
+    const draggedEl = noteCardRefs.current[note.id];
+    if (!draggedEl) return;
+    const draggedRect = draggedEl.getBoundingClientRect();
+    const draggedCenterY = draggedRect.top + draggedRect.height / 2;
+
+    const currentGroup = notesRef.current.filter((n) => n.is_pinned === state.isPinned);
+    const fromIdx = currentGroup.findIndex((n) => n.id === note.id);
+    if (fromIdx === -1) return;
+
+    for (let i = 0; i < currentGroup.length; i++) {
+      if (i === fromIdx) continue;
+      const candidate = currentGroup[i];
+      const el = noteCardRefs.current[candidate.id];
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      const crossedDown = i > fromIdx && draggedCenterY > rect.top + rect.height * 0.5;
+      const crossedUp = i < fromIdx && draggedCenterY < rect.bottom - rect.height * 0.5;
+      if (crossedDown || crossedUp) {
+        const reordered = [...currentGroup];
+        const [moved] = reordered.splice(fromIdx, 1);
+        reordered.splice(i, 0, moved);
+        onPreviewNotesOrder(reordered);
+
+        const shift = rect.top - draggedRect.top;
+        state.startY += shift;
+        setDragOffsetY(e.clientY - state.startY);
+        break;
+      }
+    }
+  }
+
+  function finishNoteDrag(e: React.PointerEvent<HTMLDivElement>) {
+    cancelHoldTimer();
+    const state = dragStateRef.current;
+    dragStateRef.current = null;
+    if (!state || !state.active) return;
+
+    try {
+      e.currentTarget.releasePointerCapture(state.pointerId);
+    } catch {
+      // Ignore
+    }
+    setDraggingId(null);
+    setDragOffsetY(0);
+    onDragActiveChange(false);
+    const group = notesRef.current.filter((n) => n.is_pinned === state.isPinned);
+    void onReorderNotes(group);
+  }
+
+  async function moveNoteInGroup(note: NoteRow, delta: number) {
+    const group = notes.filter((n) => n.is_pinned === note.is_pinned);
+    const idx = group.findIndex((n) => n.id === note.id);
+    const target = idx + delta;
+    if (idx === -1 || target < 0 || target >= group.length) return;
+
+    setElevatedId(note.id);
+    window.setTimeout(() => {
+      setElevatedId((curr) => (curr === note.id ? null : curr));
+    }, 320);
+
+    const reordered = [...group];
+    const [moved] = reordered.splice(idx, 1);
+    reordered.splice(target, 0, moved);
+    await onReorderNotes(reordered);
+  }
+
   function openNewNote(noteType: NoteType) {
     setChooserOpen(false);
     const now = new Date().toISOString();
+    const minOrder = notes
+      .filter((n) => !n.is_pinned)
+      .reduce((min, n) => Math.min(min, n.sort_order), 0);
     const initialItems =
       noteType === 'checklist'
         ? [{ id: makeId(), text: '', done: false }]
@@ -165,13 +341,17 @@ export function NotesSection({
       left_header: 'Topic / Item / Offer',
       right_header: 'Action / Time / Deadline',
       is_pinned: false,
-      sort_order: notes.length,
+      sort_order: minOrder - 1,
       created_at: now,
       updated_at: now,
     });
   }
 
   function openExistingNote(note: NoteRow) {
+    if (suppressNextOpenRef.current) {
+      suppressNextOpenRef.current = false;
+      return;
+    }
     setIsNewNote(false);
     setEditingNote(note);
   }
@@ -211,16 +391,65 @@ export function NotesSection({
         </div>
       ) : (
         <div className="notes-list">
-          {filteredNotes.map((note) => (
+          {filteredNotes.map((note, idx) => {
+            const isDragging = !isSearching && draggingId === note.id;
+            const isElevated = !isSearching && !isDragging && elevatedId === note.id;
+            const canMoveUp =
+              !isSearching && idx > 0 && filteredNotes[idx - 1].is_pinned === note.is_pinned;
+            const canMoveDown =
+              !isSearching &&
+              idx < filteredNotes.length - 1 &&
+              filteredNotes[idx + 1].is_pinned === note.is_pinned;
+            return (
               <div
                 key={note.id}
-                className={`note-card ${note.is_pinned ? 'pinned' : ''}`}
+                ref={(el) => {
+                  noteCardRefs.current[note.id] = el;
+                }}
+                className={`note-card ${note.is_pinned ? 'pinned' : ''} ${
+                  isDragging ? 'dragging' : isElevated ? 'elevated' : ''
+                }`}
+                style={
+                  isDragging
+                    ? { transform: `translateY(${dragOffsetY}px) scale(1.02)` }
+                    : undefined
+                }
+                onPointerDown={(e) => handleNotePointerDown(e, note)}
+                onPointerMove={(e) => handleNotePointerMove(e, note)}
+                onPointerUp={finishNoteDrag}
+                onPointerCancel={finishNoteDrag}
                 onClick={() => openExistingNote(note)}
               >
                 <div className="note-card-header">
                   <h3 className={`note-card-title ${note.title ? '' : 'muted'}`}>
                     {note.title || 'Untitled'}
                   </h3>
+                  {!isSearching && (
+                    <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        disabled={!canMoveUp}
+                        onClick={() => void moveNoteInGroup(note, -1)}
+                        aria-label="Move note up"
+                      >
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+                          <path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z" />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        disabled={!canMoveDown}
+                        onClick={() => void moveNoteInGroup(note, 1)}
+                        aria-label="Move note down"
+                      >
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+                          <path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                        </svg>
+                      </button>
+                    </div>
+                  )}
                   <button
                     type="button"
                     className={`note-pin-btn ${note.is_pinned ? 'active' : ''}`}
@@ -350,7 +579,8 @@ export function NotesSection({
                   </p>
                 )}
               </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

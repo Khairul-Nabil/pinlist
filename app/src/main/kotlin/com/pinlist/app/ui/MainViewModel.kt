@@ -226,6 +226,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun moveNoteUp(noteId: Long) {
+        viewModelScope.launch {
+            if (noteRepository.moveNoteUp(noteId)) {
+                syncManager.requestSyncAsync()
+            }
+        }
+    }
+
+    fun moveNoteDown(noteId: Long) {
+        viewModelScope.launch {
+            if (noteRepository.moveNoteDown(noteId)) {
+                syncManager.requestSyncAsync()
+            }
+        }
+    }
+
+    fun reorderNotes(orderedIds: List<Long>) {
+        viewModelScope.launch {
+            noteRepository.reorderNotes(orderedIds)
+            syncManager.requestSyncAsync()
+        }
+    }
+
     fun deleteNote(noteId: Long, remoteId: String = "") {
         viewModelScope.launch {
             withContext(NonCancellable) {

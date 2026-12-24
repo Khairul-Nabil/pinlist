@@ -73,6 +73,7 @@ export function App() {
     pointerId: number;
   } | null>(null);
   const suppressNextEditClickRef = useRef(false);
+  const noteDragActiveRef = useRef(false);
 
   const fetchTasks = useCallback(async () => {
     setIsSyncing(true);
@@ -106,7 +107,9 @@ export function App() {
       setErrorMsg(error.message);
       return;
     }
-    setNotes((data as NoteRow[]) || []);
+    if (!noteDragActiveRef.current) {
+      setNotes((data as NoteRow[]) || []);
+    }
   }, []);
 
   useEffect(() => {
@@ -169,7 +172,9 @@ export function App() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'notes' },
         () => {
-          fetchNotes();
+          if (!noteDragActiveRef.current) {
+            fetchNotes();
+          }
         },
       )
       .subscribe();
@@ -205,7 +210,37 @@ export function App() {
   }
 
   async function handleToggleNotePinned(note: NoteRow) {
-    await handleSaveNote({ ...note, is_pinned: !note.is_pinned });
+    const targetPinned = !note.is_pinned;
+    const minGroupOrder = notes
+      .filter((n) => n.is_pinned === targetPinned)
+      .reduce((min, n) => Math.min(min, n.sort_order), 0);
+    await handleSaveNote({
+      ...note,
+      is_pinned: targetPinned,
+      sort_order: minGroupOrder - 1,
+    });
+  }
+
+  async function handleReorderNotes(reorderedGroup: NoteRow[]) {
+    if (!session || reorderedGroup.length === 0) return;
+    const now = new Date().toISOString();
+    const targetPinned = reorderedGroup[0].is_pinned;
+    const updatedGroup = reorderedGroup.map((n, i) => ({
+      ...n,
+      sort_order: i,
+      updated_at: now,
+    }));
+
+    setNotes((prev) => {
+      const others = prev.filter((n) => n.is_pinned !== targetPinned);
+      return targetPinned ? [...updatedGroup, ...others] : [...others, ...updatedGroup];
+    });
+
+    const { error } = await supabase.from('notes').upsert(updatedGroup, { onConflict: 'id' });
+    if (error) {
+      setErrorMsg(error.message);
+      void fetchNotes();
+    }
   }
 
   async function handleDeleteNote(noteId: string) {
@@ -635,6 +670,18 @@ export function App() {
           userId={session.user.id}
           onSaveNote={handleSaveNote}
           onTogglePinned={handleToggleNotePinned}
+          onReorderNotes={handleReorderNotes}
+          onPreviewNotesOrder={(reorderedGroup) => {
+            if (reorderedGroup.length === 0) return;
+            const targetPinned = reorderedGroup[0].is_pinned;
+            setNotes((prev) => {
+              const others = prev.filter((n) => n.is_pinned !== targetPinned);
+              return targetPinned ? [...reorderedGroup, ...others] : [...others, ...reorderedGroup];
+            });
+          }}
+          onDragActiveChange={(active) => {
+            noteDragActiveRef.current = active;
+          }}
           onDeleteNote={handleDeleteNote}
         />
       ) : (

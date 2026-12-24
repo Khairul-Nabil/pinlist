@@ -13,8 +13,10 @@ class NoteRepository(private val noteDao: NoteDao) {
             noteDao.findByRemoteId(note.remoteId)?.id ?: 0L
         }
         return if (existingId == 0L) {
+            val topOrder = noteDao.getMinSortOrderForPinned(note.isPinned) - 1
             noteDao.insert(
                 note.copy(
+                    sortOrder = topOrder,
                     createdAt = now,
                     updatedAt = now,
                     pendingSync = true,
@@ -37,6 +39,12 @@ class NoteRepository(private val noteDao: NoteDao) {
     suspend fun togglePinned(noteId: Long) {
         noteDao.togglePinned(noteId)
     }
+
+    suspend fun moveNoteUp(noteId: Long): Boolean = noteDao.moveNote(noteId, -1)
+
+    suspend fun moveNoteDown(noteId: Long): Boolean = noteDao.moveNote(noteId, +1)
+
+    suspend fun reorderNotes(orderedIds: List<Long>) = noteDao.reorderNotes(orderedIds)
 
     suspend fun deleteNote(noteId: Long, remoteId: String = "") {
         val targetId = if (noteId > 0L) {

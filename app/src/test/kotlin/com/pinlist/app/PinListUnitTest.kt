@@ -27,8 +27,8 @@ class PinListUnitTest {
 
     @Test
     fun versionConfigMatchesReleaseTarget() {
-        assertEquals(19, BuildConfig.VERSION_CODE)
-        assertEquals("1.5.7", BuildConfig.VERSION_NAME)
+        assertEquals(20, BuildConfig.VERSION_CODE)
+        assertEquals("1.5.8", BuildConfig.VERSION_NAME)
     }
 
     @Test
