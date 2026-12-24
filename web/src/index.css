@@ -595,6 +595,32 @@ input {
   white-space: nowrap;
 }
 
+.notes-new-primary-btn {
+  flex: 1;
+  height: 44px;
+  font-size: 14.5px;
+  text-align: center;
+}
+
+.notes-search-toggle-btn {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  background: var(--surface);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.notes-search-toggle-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
 .add-btn:hover:not(:disabled) {
   background: rgba(56, 189, 248, 0.22);
 }

@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -70,8 +71,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -116,6 +120,7 @@ fun NotesTabContent(
     onDeleteNote: (Long, String) -> Unit,
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
     var showTypeChooser by remember { mutableStateOf(false) }
     var editingNote by remember { mutableStateOf<NoteEntity?>(null) }
 
@@ -209,57 +214,107 @@ fun NotesTabContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    placeholder = {
-                        Text(
-                            text = "Search notes...",
-                            color = TextMuted,
-                            fontSize = 14.sp,
-                        )
-                    },
-                    trailingIcon = if (searchQuery.isNotEmpty()) {
-                        {
+                if (searchOpen || searchQuery.isNotEmpty()) {
+                    val searchFocus = remember { FocusRequester() }
+                    LaunchedEffect(searchOpen) {
+                        if (searchOpen) {
+                            searchFocus.requestFocus()
+                        }
+                    }
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(searchFocus),
+                        singleLine = true,
+                        placeholder = {
+                            Text(
+                                text = "Search notes...",
+                                color = TextMuted,
+                                fontSize = 14.sp,
+                            )
+                        },
+                        trailingIcon = {
                             Text(
                                 text = "×",
                                 color = TextSecondary,
                                 fontSize = 18.sp,
                                 modifier = Modifier
-                                    .clickable { searchQuery = "" }
+                                    .clickable {
+                                        searchQuery = ""
+                                        searchOpen = false
+                                    }
                                     .padding(horizontal = 10.dp, vertical = 4.dp),
                             )
-                        }
-                    } else {
-                        null
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = PrimarySky,
-                        unfocusedBorderColor = BorderSubtle,
-                        focusedContainerColor = SurfaceDark,
-                        unfocusedContainerColor = SurfaceDark,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary,
-                        cursorColor = PrimarySky,
-                    ),
-                )
-
-                Surface(
-                    onClick = { showTypeChooser = true },
-                    shape = RoundedCornerShape(12.dp),
-                    color = PrimaryContainerDark,
-                    border = BorderStroke(1.dp, PrimarySky.copy(alpha = 0.55f)),
-                ) {
-                    Text(
-                        text = "+ New",
-                        color = PrimarySky,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 15.dp),
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = PrimarySky,
+                            unfocusedBorderColor = BorderSubtle,
+                            focusedContainerColor = SurfaceDark,
+                            unfocusedContainerColor = SurfaceDark,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            cursorColor = PrimarySky,
+                        ),
                     )
+                } else {
+                    Surface(
+                        onClick = { showTypeChooser = true },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        color = PrimaryContainerDark,
+                        border = BorderStroke(1.dp, PrimarySky.copy(alpha = 0.55f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "+ New",
+                                color = PrimarySky,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = { searchOpen = true },
+                        modifier = Modifier.size(48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = SurfaceDark,
+                        border = BorderStroke(1.dp, BorderSubtle),
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Canvas(modifier = Modifier.size(18.dp)) {
+                                val r = size.minDimension * 0.34f
+                                val center = Offset(size.width * 0.42f, size.height * 0.42f)
+                                drawCircle(
+                                    color = TextSecondary,
+                                    radius = r,
+                                    center = center,
+                                    style = Stroke(width = 2.dp.toPx()),
+                                )
+                                drawLine(
+                                    color = TextSecondary,
+                                    start = Offset(
+                                        center.x + r * 0.72f,
+                                        center.y + r * 0.72f,
+                                    ),
+                                    end = Offset(size.width * 0.92f, size.height * 0.92f),
+                                    strokeWidth = 2.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

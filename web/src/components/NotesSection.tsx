@@ -111,6 +111,25 @@ function CheckMarkSvg() {
   );
 }
 
+function SearchIconSvg() {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </svg>
+  );
+}
+
 interface NotesSectionProps {
   notes: NoteRow[];
   userId: string;
@@ -133,6 +152,7 @@ export function NotesSection({
   onDeleteNote,
 }: NotesSectionProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [chooserOpen, setChooserOpen] = useState(false);
   const [editingNote, setEditingNote] = useState<NoteRow | null>(null);
   const [isNewNote, setIsNewNote] = useState(false);
@@ -360,28 +380,54 @@ export function NotesSection({
   return (
     <div className="notes-wrap">
       <div className="notes-toolbar">
-        <div className="notes-search-box">
-          <input
-            type="text"
-            className="notes-search-input"
-            placeholder="Search notes..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-          {searchQuery && (
+        {searchOpen || searchQuery ? (
+          <div className="notes-search-box">
+            <input
+              type="text"
+              autoFocus
+              className="notes-search-input"
+              placeholder="Search notes..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setSearchQuery('');
+                  setSearchOpen(false);
+                }
+              }}
+            />
             <button
               type="button"
               className="notes-search-clear"
-              onClick={() => setSearchQuery('')}
-              aria-label="Clear search"
+              onClick={() => {
+                setSearchQuery('');
+                setSearchOpen(false);
+              }}
+              aria-label="Close search"
             >
               ×
             </button>
-          )}
-        </div>
-        <button type="button" className="add-btn" onClick={() => setChooserOpen(true)}>
-          + New
-        </button>
+          </div>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="add-btn notes-new-primary-btn"
+              onClick={() => setChooserOpen(true)}
+            >
+              + New
+            </button>
+            <button
+              type="button"
+              className="notes-search-toggle-btn"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Search notes"
+              title="Search notes"
+            >
+              <SearchIconSvg />
+            </button>
+          </>
+        )}
       </div>
 
       {filteredNotes.length === 0 ? (
