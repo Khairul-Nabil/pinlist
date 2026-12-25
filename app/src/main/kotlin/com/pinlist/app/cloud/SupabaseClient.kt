@@ -200,7 +200,7 @@ class SupabaseClient {
 
     fun fetchAllNotes(accessToken: String): List<NoteEntity> {
         val url = "${SupabaseConfig.SUPABASE_URL}/rest/v1/notes" +
-            "?select=id,note_type,title,body,items,left_header,right_header,is_pinned,sort_order,created_at,updated_at" +
+            "?select=id,note_type,title,body,items,left_header,right_header,group_name,is_pinned,sort_order,created_at,updated_at" +
             "&order=is_pinned.desc,sort_order.asc,updated_at.desc"
         val request = Request.Builder()
             .url(url)
@@ -228,6 +228,7 @@ class SupabaseClient {
                         itemsJson = itemsJson,
                         leftHeader = obj.optString("left_header", "Topic / Item / Offer"),
                         rightHeader = obj.optString("right_header", "Action / Time / Deadline"),
+                        groupName = obj.optString("group_name", ""),
                         isPinned = obj.optBoolean("is_pinned", false),
                         sortOrder = obj.optInt("sort_order", i),
                         createdAt = parseIsoMillis(obj.optString("created_at")),
@@ -258,6 +259,7 @@ class SupabaseClient {
                     put("items", itemsArray)
                     put("left_header", note.leftHeader)
                     put("right_header", note.rightHeader)
+                    put("group_name", note.groupName)
                     put("is_pinned", note.isPinned)
                     put("sort_order", note.sortOrder)
                     put("created_at", formatIsoMillis(note.createdAt))

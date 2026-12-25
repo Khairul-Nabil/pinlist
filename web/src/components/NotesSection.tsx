@@ -154,10 +154,17 @@ interface NotesSectionProps {
   userId: string;
   onSaveNote: (note: NoteRow) => Promise<void>;
   onTogglePinned: (note: NoteRow) => Promise<void>;
+  onSetNoteGroup: (note: NoteRow, groupName: string) => Promise<void>;
+  onRenameNoteGroup: (oldName: string, newName: string) => Promise<void>;
+  onClearNoteGroup: (groupName: string) => Promise<void>;
   onReorderNotes: (reorderedGroup: NoteRow[]) => Promise<void>;
   onPreviewNotesOrder: (reorderedGroup: NoteRow[]) => void;
   onDragActiveChange: (active: boolean) => void;
   onDeleteNote: (noteId: string) => Promise<void>;
+}
+
+function effectiveBucket(note: NoteRow): string {
+  return note.is_pinned ? 'pinned:' : `unpinned:${(note.group_name ?? '').trim()}`;
 }
 
 export function NotesSection({
@@ -165,6 +172,9 @@ export function NotesSection({
   userId,
   onSaveNote,
   onTogglePinned,
+  onSetNoteGroup,
+  onRenameNoteGroup,
+  onClearNoteGroup,
   onReorderNotes,
   onPreviewNotesOrder,
   onDragActiveChange,
@@ -173,11 +183,19 @@ export function NotesSection({
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [chooserOpen, setChooserOpen] = useState(false);
+  const [pendingGroupForNewNote, setPendingGroupForNewNote] = useState('');
   const [editingNote, setEditingNote] = useState<NoteRow | null>(null);
   const [isNewNote, setIsNewNote] = useState(false);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [elevatedId, setElevatedId] = useState<string | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [openMenuNoteId, setOpenMenuNoteId] = useState<string | null>(null);
+  const [openGroupMenu, setOpenGroupMenu] = useState<string | null>(null);
+  const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
+  const [groupingNote, setGroupingNote] = useState<NoteRow | null>(null);
+  const [groupDraft, setGroupDraft] = useState('');
+  const [renamingGroup, setRenamingGroup] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
 
   const noteCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const prevTopsRef = useRef<Record<string, number>>({});
@@ -185,7 +203,7 @@ export function NotesSection({
   const dragStateRef = useRef<{
     active: boolean;
     id: string;
-    isPinned: boolean;
+    bucketKey: string;
     startY: number;
     pointerId: number;
   } | null>(null);
@@ -193,7 +211,31 @@ export function NotesSection({
   const notesRef = useRef<NoteRow[]>(notes);
   notesRef.current = notes;
 
+  useEffect(() => {
+    if (openMenuNoteId === null && openGroupMenu === null) return;
+    function handleDocPointerDown(e: PointerEvent) {
+      if ((e.target as HTMLElement).closest('.note-menu-anchor')) return;
+      setOpenMenuNoteId(null);
+      setOpenGroupMenu(null);
+    }
+    document.addEventListener('pointerdown', handleDocPointerDown);
+    return () => document.removeEventListener('pointerdown', handleDocPointerDown);
+  }, [openMenuNoteId, openGroupMenu]);
+
   const isSearching = searchQuery.trim() !== '';
+
+  const existingGroups = useMemo(() => {
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const note of notes) {
+      const g = (note.group_name ?? '').trim();
+      if (g && !seen.has(g)) {
+        seen.add(g);
+        result.push(g);
+      }
+    }
+    return result;
+  }, [notes]);
 
   const filteredNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -205,16 +247,59 @@ export function NotesSection({
         note.body.toLowerCase().includes(q) ||
         note.left_header.toLowerCase().includes(q) ||
         note.right_header.toLowerCase().includes(q) ||
-        itemsText.includes(q)
+        itemsText.includes(q) ||
+        (note.group_name ?? '').toLowerCase().includes(q)
       );
     });
   }, [notes, searchQuery]);
 
-  const orderSignature = useMemo(() => filteredNotes.map((n) => n.id).join(','), [filteredNotes]);
+  const pinnedNotes = useMemo(() => notes.filter((n) => n.is_pinned), [notes]);
+  const unpinnedNotes = useMemo(() => notes.filter((n) => !n.is_pinned), [notes]);
+  const unpinnedGroups = useMemo(() => {
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const note of unpinnedNotes) {
+      const g = (note.group_name ?? '').trim();
+      if (g && !seen.has(g)) {
+        seen.add(g);
+        result.push(g);
+      }
+    }
+    return result;
+  }, [unpinnedNotes]);
+  const ungroupedNotes = useMemo(
+    () => unpinnedNotes.filter((n) => !(n.group_name ?? '').trim()),
+    [unpinnedNotes],
+  );
+
+  const visibleOrderSignature = useMemo(() => {
+    if (isSearching) return filteredNotes.map((n) => n.id).join(',');
+    const ids: string[] = pinnedNotes.map((n) => n.id);
+    for (const group of unpinnedGroups) {
+      if (!collapsedGroups.includes(group)) {
+        for (const n of unpinnedNotes) {
+          if ((n.group_name ?? '').trim() === group) ids.push(n.id);
+        }
+      }
+    }
+    for (const n of ungroupedNotes) ids.push(n.id);
+    return ids.join(',');
+  }, [isSearching, filteredNotes, pinnedNotes, unpinnedGroups, unpinnedNotes, ungroupedNotes, collapsedGroups]);
 
   useLayoutEffect(() => {
     const newTops: Record<string, number> = {};
-    for (const note of filteredNotes) {
+    const visibleNotes = isSearching
+      ? filteredNotes
+      : [
+          ...pinnedNotes,
+          ...unpinnedGroups.flatMap((g) =>
+            collapsedGroups.includes(g)
+              ? []
+              : unpinnedNotes.filter((n) => (n.group_name ?? '').trim() === g),
+          ),
+          ...ungroupedNotes,
+        ];
+    for (const note of visibleNotes) {
       const el = noteCardRefs.current[note.id];
       if (!el) continue;
       const newTop = el.getBoundingClientRect().top;
@@ -232,7 +317,17 @@ export function NotesSection({
       }
     }
     prevTopsRef.current = newTops;
-  }, [orderSignature, filteredNotes, draggingId]);
+  }, [
+    visibleOrderSignature,
+    isSearching,
+    filteredNotes,
+    pinnedNotes,
+    unpinnedGroups,
+    unpinnedNotes,
+    ungroupedNotes,
+    collapsedGroups,
+    draggingId,
+  ]);
 
   function cancelHoldTimer() {
     if (holdTimerRef.current !== null) {
@@ -242,8 +337,12 @@ export function NotesSection({
   }
 
   function handleNotePointerDown(e: React.PointerEvent<HTMLDivElement>, note: NoteRow) {
-    if (isSearching || editingNote !== null) return;
-    if ((e.target as HTMLElement).closest('button, input, textarea, .note-checklist-preview-row, .ledger-preview-row')) {
+    if (isSearching || editingNote !== null || openMenuNoteId !== null) return;
+    if (
+      (e.target as HTMLElement).closest(
+        'button, input, textarea, .note-checklist-preview-row, .ledger-preview-row, .note-menu-anchor',
+      )
+    ) {
       return;
     }
     if (e.button !== 0) return;
@@ -256,7 +355,7 @@ export function NotesSection({
     dragStateRef.current = {
       active: false,
       id: note.id,
-      isPinned: note.is_pinned,
+      bucketKey: effectiveBucket(note),
       startY,
       pointerId,
     };
@@ -297,7 +396,7 @@ export function NotesSection({
     const draggedRect = draggedEl.getBoundingClientRect();
     const draggedCenterY = draggedRect.top + draggedRect.height / 2;
 
-    const currentGroup = notesRef.current.filter((n) => n.is_pinned === state.isPinned);
+    const currentGroup = notesRef.current.filter((n) => effectiveBucket(n) === state.bucketKey);
     const fromIdx = currentGroup.findIndex((n) => n.id === note.id);
     if (fromIdx === -1) return;
 
@@ -337,12 +436,13 @@ export function NotesSection({
     setDraggingId(null);
     setDragOffsetY(0);
     onDragActiveChange(false);
-    const group = notesRef.current.filter((n) => n.is_pinned === state.isPinned);
+    const group = notesRef.current.filter((n) => effectiveBucket(n) === state.bucketKey);
     void onReorderNotes(group);
   }
 
   async function moveNoteInGroup(note: NoteRow, delta: number) {
-    const group = notes.filter((n) => n.is_pinned === note.is_pinned);
+    const bucket = effectiveBucket(note);
+    const group = notes.filter((n) => effectiveBucket(n) === bucket);
     const idx = group.findIndex((n) => n.id === note.id);
     const target = idx + delta;
     if (idx === -1 || target < 0 || target >= group.length) return;
@@ -359,10 +459,15 @@ export function NotesSection({
   }
 
   function openNewNote(noteType: NoteType) {
+    const targetGroup = pendingGroupForNewNote.trim();
     setChooserOpen(false);
+    setPendingGroupForNewNote('');
+    if (targetGroup) {
+      setCollapsedGroups((prev) => prev.filter((g) => g !== targetGroup));
+    }
     const now = new Date().toISOString();
     const minOrder = notes
-      .filter((n) => !n.is_pinned)
+      .filter((n) => !n.is_pinned && (n.group_name ?? '').trim() === targetGroup)
       .reduce((min, n) => Math.min(min, n.sort_order), 0);
     const initialItems =
       noteType === 'checklist'
@@ -380,6 +485,7 @@ export function NotesSection({
       items: initialItems,
       left_header: 'Topic / Item / Offer',
       right_header: 'Action / Time / Deadline',
+      group_name: targetGroup,
       is_pinned: false,
       sort_order: minOrder - 1,
       created_at: now,
@@ -392,8 +498,244 @@ export function NotesSection({
       suppressNextOpenRef.current = false;
       return;
     }
+    setOpenMenuNoteId(null);
+    setOpenGroupMenu(null);
     setIsNewNote(false);
     setEditingNote(note);
+  }
+
+  function renderNoteCard(note: NoteRow, idx: number, bucketLength: number) {
+    const isDragging = !isSearching && draggingId === note.id;
+    const isElevated = !isSearching && !isDragging && elevatedId === note.id;
+    const menuOpen = openMenuNoteId === note.id;
+    const canMoveUp = !isSearching && idx > 0;
+    const canMoveDown = !isSearching && idx < bucketLength - 1;
+    const currentGroup = (note.group_name ?? '').trim();
+
+    return (
+      <div
+        key={note.id}
+        ref={(el) => {
+          noteCardRefs.current[note.id] = el;
+        }}
+        className={`note-card ${note.is_pinned ? 'pinned' : ''} ${
+          isDragging ? 'dragging' : isElevated ? 'elevated' : ''
+        } ${menuOpen ? 'menu-open' : ''}`}
+        style={
+          isDragging
+            ? { transform: `translateY(${dragOffsetY}px) scale(1.02)` }
+            : undefined
+        }
+        onPointerDown={(e) => handleNotePointerDown(e, note)}
+        onPointerMove={(e) => handleNotePointerMove(e, note)}
+        onPointerUp={finishNoteDrag}
+        onPointerCancel={finishNoteDrag}
+        onClick={() => openExistingNote(note)}
+      >
+        <div className="note-card-header">
+          <h3 className={`note-card-title ${note.title ? '' : 'muted'}`}>
+            {note.title || 'Untitled'}
+          </h3>
+          {!isSearching && (
+            <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="icon-btn"
+                disabled={!canMoveUp}
+                onClick={() => void moveNoteInGroup(note, -1)}
+                aria-label="Move note up"
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                disabled={!canMoveDown}
+                onClick={() => void moveNoteInGroup(note, 1)}
+                aria-label="Move note down"
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                </svg>
+              </button>
+            </div>
+          )}
+          <div className="note-menu-anchor" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                setOpenGroupMenu(null);
+                setOpenMenuNoteId((curr) => (curr === note.id ? null : note.id));
+              }}
+              aria-label="Note options"
+              aria-expanded={menuOpen}
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z" />
+              </svg>
+            </button>
+            {menuOpen && (
+              <div className="note-menu-dropdown" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={`note-menu-item ${note.is_pinned ? 'primary' : ''}`}
+                  onClick={() => {
+                    setOpenMenuNoteId(null);
+                    void onTogglePinned(note);
+                  }}
+                >
+                  {note.is_pinned ? 'Unpin' : 'Pin'}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="note-menu-item"
+                  onClick={() => {
+                    setOpenMenuNoteId(null);
+                    setGroupDraft('');
+                    setGroupingNote(note);
+                  }}
+                >
+                  {currentGroup ? 'Move to group' : 'Add to group'}
+                </button>
+                {currentGroup && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="note-menu-item muted"
+                    onClick={() => {
+                      setOpenMenuNoteId(null);
+                      void onSetNoteGroup(note, '');
+                    }}
+                  >
+                    Remove from group
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="note-menu-item danger"
+                  onClick={() => {
+                    setOpenMenuNoteId(null);
+                    void onDeleteNote(note.id);
+                  }}
+                >
+                  Delete
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {note.note_type === 'checklist' && (
+          <div className="note-checklist-preview">
+            {((note.items || []) as ChecklistNoteItem[]).slice(0, 4).map((item) => (
+              <div
+                key={item.id}
+                className="note-checklist-preview-row"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const nextItems = ((note.items || []) as ChecklistNoteItem[]).map((it) =>
+                    it.id === item.id ? { ...it, done: !it.done } : it,
+                  );
+                  void onSaveNote({
+                    ...note,
+                    items: nextItems,
+                    updated_at: new Date().toISOString(),
+                  });
+                }}
+              >
+                <span className={`mini-checkbox ${item.done ? 'checked' : ''}`}>
+                  {item.done && <CheckMarkSvg />}
+                </span>
+                <span className={`note-preview-item-text ${item.done ? 'done' : ''}`}>
+                  {item.text || 'Empty item'}
+                </span>
+              </div>
+            ))}
+            {Array.isArray(note.items) && note.items.length > 4 && (
+              <span className="note-more-hint">+{note.items.length - 4} more</span>
+            )}
+            {(!note.items || note.items.length === 0) && (
+              <span className="note-more-hint">Empty checklist</span>
+            )}
+          </div>
+        )}
+
+        {note.note_type === 'special' && (() => {
+          const extraHeaders = parseExtraHeaders(note.body);
+          const allHeaders = [note.left_header, note.right_header, ...extraHeaders];
+          const isMultiCol = allHeaders.length > 2;
+          const rows = (note.items || []) as SpecialNoteRow[];
+          const previewGridStyle = isMultiCol
+            ? { gridTemplateColumns: `repeat(${allHeaders.length}, minmax(130px, 1fr))` }
+            : undefined;
+          return (
+            <div className={`ledger-preview ${isMultiCol ? 'multi-col' : ''}`}>
+              <div className="ledger-preview-inner">
+                <div className="ledger-preview-header" style={previewGridStyle}>
+                  {allHeaders.map((hdr, colIdx) => (
+                    <div key={colIdx} className="ledger-cell header">
+                      {hdr || `Column ${colIdx + 1}`}
+                    </div>
+                  ))}
+                </div>
+                {rows.slice(0, 4).map((row) => (
+                  <div
+                    key={row.id}
+                    className={`ledger-preview-row ${row.done ? 'done' : ''}`}
+                    style={previewGridStyle}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const nextRows = rows.map((r) =>
+                        r.id === row.id ? { ...r, done: !r.done } : r,
+                      );
+                      void onSaveNote({
+                        ...note,
+                        items: nextRows,
+                        updated_at: new Date().toISOString(),
+                      });
+                    }}
+                  >
+                    <div className="ledger-cell">{row.left || '—'}</div>
+                    <div className={`ledger-cell ${!isMultiCol ? 'ledger-cell-right' : ''}`}>
+                      <span>{row.right || '—'}</span>
+                      {!isMultiCol && row.done && <span className="ledger-done-mark">✓</span>}
+                    </div>
+                    {extraHeaders.map((_, extraIdx) => {
+                      const val = row.extras?.[extraIdx] ?? '';
+                      const isLast = extraIdx === extraHeaders.length - 1;
+                      return (
+                        <div
+                          key={extraIdx}
+                          className={`ledger-cell ${isLast ? 'ledger-cell-right' : ''}`}
+                        >
+                          <span>{val || '—'}</span>
+                          {isLast && row.done && <span className="ledger-done-mark">✓</span>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+              {Array.isArray(note.items) && note.items.length > 4 && (
+                <div className="ledger-more">+{note.items.length - 4} more rows</div>
+              )}
+            </div>
+          );
+        })()}
+
+        {note.note_type === 'normal' && (
+          <p className={`note-body-preview ${note.body ? '' : 'muted'}`}>
+            {note.body || 'Empty note'}
+          </p>
+        )}
+      </div>
+    );
   }
 
   return (
@@ -432,7 +774,10 @@ export function NotesSection({
             <button
               type="button"
               className="add-btn notes-new-primary-btn"
-              onClick={() => setChooserOpen(true)}
+              onClick={() => {
+                setPendingGroupForNewNote('');
+                setChooserOpen(true);
+              }}
             >
               + New
             </button>
@@ -449,209 +794,137 @@ export function NotesSection({
         )}
       </div>
 
-      {filteredNotes.length === 0 ? (
+      {isSearching ? (
+        filteredNotes.length === 0 ? (
+          <div className="empty-card">
+            <p style={{ margin: 0, fontWeight: 600 }}>No matching notes</p>
+          </div>
+        ) : (
+          <div className="notes-list">
+            {filteredNotes.map((note, idx) => renderNoteCard(note, idx, filteredNotes.length))}
+          </div>
+        )
+      ) : notes.length === 0 ? (
         <div className="empty-card">
-          <p style={{ margin: 0, fontWeight: 600 }}>
-            {searchQuery.trim() ? 'No matching notes' : 'No notes yet'}
-          </p>
+          <p style={{ margin: 0, fontWeight: 600 }}>No notes yet</p>
         </div>
       ) : (
         <div className="notes-list">
-          {filteredNotes.map((note, idx) => {
-            const isDragging = !isSearching && draggingId === note.id;
-            const isElevated = !isSearching && !isDragging && elevatedId === note.id;
-            const canMoveUp =
-              !isSearching && idx > 0 && filteredNotes[idx - 1].is_pinned === note.is_pinned;
-            const canMoveDown =
-              !isSearching &&
-              idx < filteredNotes.length - 1 &&
-              filteredNotes[idx + 1].is_pinned === note.is_pinned;
-            return (
-              <div
-                key={note.id}
-                ref={(el) => {
-                  noteCardRefs.current[note.id] = el;
-                }}
-                className={`note-card ${note.is_pinned ? 'pinned' : ''} ${
-                  isDragging ? 'dragging' : isElevated ? 'elevated' : ''
-                }`}
-                style={
-                  isDragging
-                    ? { transform: `translateY(${dragOffsetY}px) scale(1.02)` }
-                    : undefined
-                }
-                onPointerDown={(e) => handleNotePointerDown(e, note)}
-                onPointerMove={(e) => handleNotePointerMove(e, note)}
-                onPointerUp={finishNoteDrag}
-                onPointerCancel={finishNoteDrag}
-                onClick={() => openExistingNote(note)}
-              >
-                <div className="note-card-header">
-                  <h3 className={`note-card-title ${note.title ? '' : 'muted'}`}>
-                    {note.title || 'Untitled'}
-                  </h3>
-                  {!isSearching && (
-                    <div className="row-actions" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={!canMoveUp}
-                        onClick={() => void moveNoteInGroup(note, -1)}
-                        aria-label="Move note up"
-                      >
-                        <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
-                          <path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z" />
-                        </svg>
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={!canMoveDown}
-                        onClick={() => void moveNoteInGroup(note, 1)}
-                        aria-label="Move note down"
-                      >
-                        <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
-                          <path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
-                        </svg>
-                      </button>
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    className={`note-pin-btn ${note.is_pinned ? 'active' : ''}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void onTogglePinned(note);
-                    }}
-                  >
-                    {note.is_pinned ? 'Pinned' : 'Pin'}
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn danger"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void onDeleteNote(note.id);
-                    }}
-                    aria-label="Delete note"
-                  >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
-                    </svg>
-                  </button>
-                </div>
+          {pinnedNotes.map((note, idx) => renderNoteCard(note, idx, pinnedNotes.length))}
 
-                {note.note_type === 'checklist' && (
-                  <div className="note-checklist-preview">
-                    {((note.items || []) as ChecklistNoteItem[]).slice(0, 4).map((item) => (
-                      <div
-                        key={item.id}
-                        className="note-checklist-preview-row"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const nextItems = ((note.items || []) as ChecklistNoteItem[]).map((it) =>
-                            it.id === item.id ? { ...it, done: !it.done } : it,
-                          );
-                          void onSaveNote({
-                            ...note,
-                            items: nextItems,
-                            updated_at: new Date().toISOString(),
-                          });
-                        }}
-                      >
-                        <span className={`mini-checkbox ${item.done ? 'checked' : ''}`}>
-                          {item.done && <CheckMarkSvg />}
-                        </span>
-                        <span className={`note-preview-item-text ${item.done ? 'done' : ''}`}>
-                          {item.text || 'Empty item'}
-                        </span>
+          {unpinnedGroups.map((groupName) => {
+            const groupItems = unpinnedNotes.filter(
+              (n) => (n.group_name ?? '').trim() === groupName,
+            );
+            const isCollapsed = collapsedGroups.includes(groupName);
+            const groupMenuOpen = openGroupMenu === groupName;
+            return (
+              <div key={`group_${groupName}`} className="note-group-section">
+                <div className={`note-group-header ${groupMenuOpen ? 'menu-open' : ''}`}>
+                  <button
+                    type="button"
+                    className="note-group-toggle"
+                    onClick={() =>
+                      setCollapsedGroups((prev) =>
+                        isCollapsed ? prev.filter((g) => g !== groupName) : [...prev, groupName],
+                      )
+                    }
+                    aria-expanded={!isCollapsed}
+                  >
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      {isCollapsed ? (
+                        <path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
+                      ) : (
+                        <path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z" />
+                      )}
+                    </svg>
+                    <span>
+                      {groupName} ({groupItems.length})
+                    </span>
+                  </button>
+
+                  <div className="note-menu-anchor">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => {
+                        setOpenMenuNoteId(null);
+                        setOpenGroupMenu((curr) => (curr === groupName ? null : groupName));
+                      }}
+                      aria-label="Group options"
+                      aria-expanded={groupMenuOpen}
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z" />
+                      </svg>
+                    </button>
+                    {groupMenuOpen && (
+                      <div className="note-menu-dropdown" role="menu">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="note-menu-item primary"
+                          onClick={() => {
+                            setOpenGroupMenu(null);
+                            setPendingGroupForNewNote(groupName);
+                            setChooserOpen(true);
+                          }}
+                        >
+                          + New note
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="note-menu-item"
+                          onClick={() => {
+                            setOpenGroupMenu(null);
+                            setRenameDraft(groupName);
+                            setRenamingGroup(groupName);
+                          }}
+                        >
+                          Rename group
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="note-menu-item danger"
+                          onClick={() => {
+                            setOpenGroupMenu(null);
+                            setCollapsedGroups((prev) => prev.filter((g) => g !== groupName));
+                            void onClearNoteGroup(groupName);
+                          }}
+                        >
+                          Ungroup all
+                        </button>
                       </div>
-                    ))}
-                    {Array.isArray(note.items) && note.items.length > 4 && (
-                      <span className="note-more-hint">+{note.items.length - 4} more</span>
-                    )}
-                    {(!note.items || note.items.length === 0) && (
-                      <span className="note-more-hint">Empty checklist</span>
                     )}
                   </div>
-                )}
+                </div>
 
-                {note.note_type === 'special' && (() => {
-                  const extraHeaders = parseExtraHeaders(note.body);
-                  const allHeaders = [note.left_header, note.right_header, ...extraHeaders];
-                  const isMultiCol = allHeaders.length > 2;
-                  const rows = (note.items || []) as SpecialNoteRow[];
-                  const previewGridStyle = isMultiCol
-                    ? { gridTemplateColumns: `repeat(${allHeaders.length}, minmax(130px, 1fr))` }
-                    : undefined;
-                  return (
-                    <div className={`ledger-preview ${isMultiCol ? 'multi-col' : ''}`}>
-                      <div className="ledger-preview-inner">
-                        <div className="ledger-preview-header" style={previewGridStyle}>
-                          {allHeaders.map((hdr, colIdx) => (
-                            <div key={colIdx} className="ledger-cell header">
-                              {hdr || `Column ${colIdx + 1}`}
-                            </div>
-                          ))}
-                        </div>
-                        {rows.slice(0, 4).map((row) => (
-                          <div
-                            key={row.id}
-                            className={`ledger-preview-row ${row.done ? 'done' : ''}`}
-                            style={previewGridStyle}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const nextRows = rows.map((r) =>
-                                r.id === row.id ? { ...r, done: !r.done } : r,
-                              );
-                              void onSaveNote({
-                                ...note,
-                                items: nextRows,
-                                updated_at: new Date().toISOString(),
-                              });
-                            }}
-                          >
-                            <div className="ledger-cell">{row.left || '—'}</div>
-                            <div className={`ledger-cell ${!isMultiCol ? 'ledger-cell-right' : ''}`}>
-                              <span>{row.right || '—'}</span>
-                              {!isMultiCol && row.done && <span className="ledger-done-mark">✓</span>}
-                            </div>
-                            {extraHeaders.map((_, extraIdx) => {
-                              const val = row.extras?.[extraIdx] ?? '';
-                              const isLast = extraIdx === extraHeaders.length - 1;
-                              return (
-                                <div
-                                  key={extraIdx}
-                                  className={`ledger-cell ${isLast ? 'ledger-cell-right' : ''}`}
-                                >
-                                  <span>{val || '—'}</span>
-                                  {isLast && row.done && <span className="ledger-done-mark">✓</span>}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ))}
-                      </div>
-                      {Array.isArray(note.items) && note.items.length > 4 && (
-                        <div className="ledger-more">+{note.items.length - 4} more rows</div>
-                      )}
-                    </div>
-                  );
-                })()}
-
-                {note.note_type === 'normal' && (
-                  <p className={`note-body-preview ${note.body ? '' : 'muted'}`}>
-                    {note.body || 'Empty note'}
-                  </p>
-                )}
+                {!isCollapsed &&
+                  groupItems.map((note, idx) => renderNoteCard(note, idx, groupItems.length))}
               </div>
             );
           })}
+
+          {ungroupedNotes.map((note, idx) => renderNoteCard(note, idx, ungroupedNotes.length))}
         </div>
       )}
 
       {chooserOpen && (
-        <div className="modal-backdrop" onClick={() => setChooserOpen(false)}>
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            setChooserOpen(false);
+            setPendingGroupForNewNote('');
+          }}
+        >
           <div className="modal-card chooser-modal" onClick={(e) => e.stopPropagation()}>
             <h2 className="modal-title">New Note</h2>
             <div className="chooser-list">
@@ -678,10 +951,134 @@ export function NotesSection({
               </button>
             </div>
             <div className="modal-footer">
-              <button type="button" className="text-btn" onClick={() => setChooserOpen(false)}>
+              <button
+                type="button"
+                className="text-btn"
+                onClick={() => {
+                  setChooserOpen(false);
+                  setPendingGroupForNewNote('');
+                }}
+              >
                 Cancel
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {groupingNote && (
+        <div className="modal-backdrop" onClick={() => setGroupingNote(null)}>
+          <div className="modal-card chooser-modal" onClick={(e) => e.stopPropagation()}>
+            <h2 className="modal-title">
+              {(groupingNote.group_name ?? '').trim() ? 'Move to group' : 'Add to group'}
+            </h2>
+            <form
+              className="note-group-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const clean = groupDraft.trim();
+                if (!clean) return;
+                setCollapsedGroups((prev) => prev.filter((g) => g !== clean));
+                void onSetNoteGroup(groupingNote, clean);
+                setGroupingNote(null);
+              }}
+            >
+              <input
+                type="text"
+                autoFocus
+                className="note-group-input"
+                placeholder="New group"
+                value={groupDraft}
+                onChange={(e) => setGroupDraft(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="btn-save"
+                disabled={!groupDraft.trim()}
+              >
+                Add
+              </button>
+            </form>
+            {existingGroups.filter((g) => g !== (groupingNote.group_name ?? '').trim()).length > 0 && (
+              <div className="chooser-list note-group-list">
+                {existingGroups
+                  .filter((g) => g !== (groupingNote.group_name ?? '').trim())
+                  .map((group) => (
+                    <button
+                      key={group}
+                      type="button"
+                      className="chooser-option"
+                      onClick={() => {
+                        setCollapsedGroups((prev) => prev.filter((g) => g !== group));
+                        void onSetNoteGroup(groupingNote, group);
+                        setGroupingNote(null);
+                      }}
+                    >
+                      <strong>{group}</strong>
+                    </button>
+                  ))}
+              </div>
+            )}
+            {(groupingNote.group_name ?? '').trim() && (
+              <button
+                type="button"
+                className="note-group-remove-btn"
+                onClick={() => {
+                  void onSetNoteGroup(groupingNote, '');
+                  setGroupingNote(null);
+                }}
+              >
+                Remove from {(groupingNote.group_name ?? '').trim()}
+              </button>
+            )}
+            <div className="modal-footer">
+              <button type="button" className="text-btn" onClick={() => setGroupingNote(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {renamingGroup && (
+        <div className="modal-backdrop" onClick={() => setRenamingGroup(null)}>
+          <div className="modal-card chooser-modal" onClick={(e) => e.stopPropagation()}>
+            <h2 className="modal-title">Rename group</h2>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const clean = renameDraft.trim();
+                if (!clean || clean === renamingGroup) {
+                  setRenamingGroup(null);
+                  return;
+                }
+                setCollapsedGroups((prev) =>
+                  prev.includes(renamingGroup)
+                    ? [...prev.filter((g) => g !== renamingGroup), clean]
+                    : prev,
+                );
+                void onRenameNoteGroup(renamingGroup, clean);
+                setRenamingGroup(null);
+              }}
+            >
+              <input
+                type="text"
+                autoFocus
+                className="note-group-input"
+                style={{ width: '100%', boxSizing: 'border-box' }}
+                placeholder="Group name"
+                value={renameDraft}
+                onChange={(e) => setRenameDraft(e.target.value)}
+              />
+              <div className="modal-footer">
+                <button type="button" className="text-btn" onClick={() => setRenamingGroup(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn-save" disabled={!renameDraft.trim()}>
+                  Save
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

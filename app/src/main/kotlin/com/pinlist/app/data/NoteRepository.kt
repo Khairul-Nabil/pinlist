@@ -13,7 +13,10 @@ class NoteRepository(private val noteDao: NoteDao) {
             noteDao.findByRemoteId(note.remoteId)?.id ?: 0L
         }
         return if (existingId == 0L) {
-            val topOrder = noteDao.getMinSortOrderForPinned(note.isPinned) - 1
+            val topOrder = noteDao.getMinSortOrderForBucket(
+                isPinned = note.isPinned,
+                groupName = if (note.isPinned) "" else note.groupName,
+            ) - 1
             noteDao.insert(
                 note.copy(
                     sortOrder = topOrder,
@@ -38,6 +41,21 @@ class NoteRepository(private val noteDao: NoteDao) {
 
     suspend fun togglePinned(noteId: Long) {
         noteDao.togglePinned(noteId)
+    }
+
+    suspend fun setNoteGroup(noteId: Long, rawGroupName: String) {
+        noteDao.updateGroupName(noteId, rawGroupName.trim())
+    }
+
+    suspend fun renameGroup(oldName: String, rawNewName: String) {
+        val newName = rawNewName.trim()
+        if (newName.isNotEmpty() && newName != oldName) {
+            noteDao.renameGroup(oldName, newName)
+        }
+    }
+
+    suspend fun clearGroup(groupName: String) {
+        noteDao.clearGroup(groupName)
     }
 
     suspend fun moveNoteUp(noteId: Long): Boolean = noteDao.moveNote(noteId, -1)

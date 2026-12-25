@@ -674,6 +674,155 @@ input {
   border-color: rgba(56, 189, 248, 0.45);
 }
 
+.note-card.menu-open {
+  position: relative;
+  z-index: 25;
+}
+
+.note-group-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.note-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  position: relative;
+}
+
+.note-group-header.menu-open {
+  z-index: 25;
+}
+
+.note-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 6px;
+  margin-left: -6px;
+  border-radius: 8px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-group-toggle:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+}
+
+.note-menu-anchor {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.note-menu-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 175px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 6px;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.52);
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.note-menu-item {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.note-menu-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.note-menu-item.primary {
+  color: var(--primary);
+}
+
+.note-menu-item.muted {
+  color: var(--text-secondary);
+}
+
+.note-menu-item.danger {
+  color: var(--danger);
+}
+
+.note-menu-item.danger:hover {
+  background: rgba(248, 113, 113, 0.12);
+}
+
+.note-group-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.note-group-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  color: var(--text-primary);
+  font-size: 14px;
+  outline: none;
+}
+
+.note-group-input:focus {
+  border-color: rgba(56, 189, 248, 0.6);
+}
+
+.note-group-list {
+  max-height: 200px;
+  overflow-y: auto;
+  margin-bottom: 10px;
+}
+
+.note-group-remove-btn {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  color: var(--danger);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  margin-bottom: 6px;
+}
+
+.note-group-remove-btn:hover {
+  background: rgba(248, 113, 113, 0.1);
+}
+
 .note-card-header {
   display: flex;
   align-items: center;

@@ -27,8 +27,16 @@ class PinListUnitTest {
 
     @Test
     fun versionConfigMatchesReleaseTarget() {
-        assertEquals(23, BuildConfig.VERSION_CODE)
-        assertEquals("1.6.1", BuildConfig.VERSION_NAME)
+        assertEquals(24, BuildConfig.VERSION_CODE)
+        assertEquals("1.6.2", BuildConfig.VERSION_NAME)
+    }
+
+    @Test
+    fun notesDefaultToUngroupedAndAcceptGroupName() {
+        val ungrouped = NoteEntity(noteType = NoteTypes.NORMAL, title = "Loose")
+        val grouped = NoteEntity(noteType = NoteTypes.NORMAL, title = "Grouped", groupName = "Ads")
+        assertEquals("", ungrouped.groupName)
+        assertEquals("Ads", grouped.groupName)
     }
 
     @Test

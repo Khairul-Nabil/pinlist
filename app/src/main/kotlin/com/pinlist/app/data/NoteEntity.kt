@@ -41,6 +41,7 @@ data class NoteEntity(
     val itemsJson: String = "[]",
     val leftHeader: String = DEFAULT_LEFT_HEADER,
     val rightHeader: String = DEFAULT_RIGHT_HEADER,
+    val groupName: String = "",
     val isPinned: Boolean = false,
     val sortOrder: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),

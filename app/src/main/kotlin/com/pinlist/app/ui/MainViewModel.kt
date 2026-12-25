@@ -226,6 +226,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setNoteGroup(noteId: Long, groupName: String) {
+        viewModelScope.launch {
+            noteRepository.setNoteGroup(noteId, groupName)
+            syncManager.requestSyncAsync()
+        }
+    }
+
+    fun renameNoteGroup(oldName: String, newName: String) {
+        viewModelScope.launch {
+            noteRepository.renameGroup(oldName, newName)
+            syncManager.requestSyncAsync()
+        }
+    }
+
+    fun clearNoteGroup(groupName: String) {
+        viewModelScope.launch {
+            noteRepository.clearGroup(groupName)
+            syncManager.requestSyncAsync()
+        }
+    }
+
     fun moveNoteUp(noteId: Long) {
         viewModelScope.launch {
             if (noteRepository.moveNoteUp(noteId)) {

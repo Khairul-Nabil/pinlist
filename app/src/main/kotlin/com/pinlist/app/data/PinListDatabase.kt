@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [TaskEntity::class, NoteEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class PinListDatabase : RoomDatabase() {
@@ -69,6 +69,12 @@ abstract class PinListDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE notes ADD COLUMN groupName TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): PinListDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -76,7 +82,7 @@ abstract class PinListDatabase : RoomDatabase() {
                     PinListDatabase::class.java,
                     "pinlist.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }

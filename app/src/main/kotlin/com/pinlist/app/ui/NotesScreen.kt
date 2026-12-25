@@ -1,6 +1,7 @@
 package com.pinlist.app.ui
 
 import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -29,7 +30,10 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -43,6 +47,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -63,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -77,10 +83,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -92,6 +100,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.pinlist.app.R
 import com.pinlist.app.data.ChecklistNoteItem
 import com.pinlist.app.data.NoteEntity
 import com.pinlist.app.data.NoteItemsCodec
@@ -109,11 +118,17 @@ import com.pinlist.app.ui.theme.TextMuted
 import com.pinlist.app.ui.theme.TextPrimary
 import com.pinlist.app.ui.theme.TextSecondary
 
+private fun effectiveNoteBucket(note: NoteEntity): Pair<Boolean, String> =
+    if (note.isPinned) true to "" else false to note.groupName.trim()
+
 @Composable
 fun NotesTabContent(
     notes: List<NoteEntity>,
     onSaveNote: (NoteEntity) -> Unit,
     onTogglePinned: (Long) -> Unit,
+    onSetNoteGroup: (Long, String) -> Unit,
+    onRenameNoteGroup: (String, String) -> Unit,
+    onClearNoteGroup: (String) -> Unit,
     onMoveNoteUp: (Long) -> Unit,
     onMoveNoteDown: (Long) -> Unit,
     onReorderNotes: (List<Long>) -> Unit,
@@ -122,7 +137,11 @@ fun NotesTabContent(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var showTypeChooser by remember { mutableStateOf(false) }
+    var pendingGroupForNewNote by remember { mutableStateOf("") }
     var editingNote by remember { mutableStateOf<NoteEntity?>(null) }
+    var groupingNote by remember { mutableStateOf<NoteEntity?>(null) }
+    var renamingGroup by remember { mutableStateOf<String?>(null) }
+    var collapsedGroups by rememberSaveable { mutableStateOf(emptyList<String>()) }
 
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
@@ -131,16 +150,22 @@ fun NotesTabContent(
 
     var dragNotes by remember { mutableStateOf<List<NoteEntity>?>(null) }
     var pendingReorderIds by remember { mutableStateOf<List<Long>?>(null) }
+    var pendingBucketKey by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var draggingNoteId by remember { mutableStateOf<Long?>(null) }
     var elevatedNoteId by remember { mutableStateOf<Long?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(notes) {
-        val pending = pendingReorderIds
-        if (pending != null && notes.map { it.id } == pending) {
-            pendingReorderIds = null
-            dragNotes = null
-        } else if (pending == null && draggingNoteId == null) {
+        val pendingIds = pendingReorderIds
+        val pendingKey = pendingBucketKey
+        if (pendingIds != null && pendingKey != null) {
+            val currentBucketIds = notes.filter { effectiveNoteBucket(it) == pendingKey }.map { it.id }
+            if (currentBucketIds == pendingIds) {
+                pendingReorderIds = null
+                pendingBucketKey = null
+                dragNotes = null
+            }
+        } else if (pendingIds == null && draggingNoteId == null) {
             dragNotes = null
         }
     }
@@ -160,6 +185,12 @@ fun NotesTabContent(
     val latestNotes by rememberUpdatedState(notes)
     val latestOnReorderNotes by rememberUpdatedState(onReorderNotes)
 
+    val existingGroups = remember(notes) {
+        notes.map { it.groupName.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
     val filteredNotes = remember(baseNotes, searchQuery) {
         val q = searchQuery.trim().lowercase()
         if (q.isEmpty()) {
@@ -170,18 +201,77 @@ fun NotesTabContent(
                     note.body.lowercase().contains(q) ||
                     note.leftHeader.lowercase().contains(q) ||
                     note.rightHeader.lowercase().contains(q) ||
-                    note.itemsJson.lowercase().contains(q)
+                    note.itemsJson.lowercase().contains(q) ||
+                    note.groupName.lowercase().contains(q)
             }
         }
     }
 
+    val pinnedNotes = remember(baseNotes) { baseNotes.filter { it.isPinned } }
+    val unpinnedNotes = remember(baseNotes) { baseNotes.filter { !it.isPinned } }
+    val unpinnedGroups = remember(unpinnedNotes) {
+        unpinnedNotes.map { it.groupName.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+    val ungroupedNotes = remember(unpinnedNotes) {
+        unpinnedNotes.filter { it.groupName.trim().isEmpty() }
+    }
+
     if (showTypeChooser) {
         NoteTypeChooserDialog(
-            onDismiss = { showTypeChooser = false },
-            onSelect = { noteType ->
+            onDismiss = {
                 showTypeChooser = false
-                val minOrder = notes.filter { !it.isPinned }.minOfOrNull { it.sortOrder } ?: 0
-                editingNote = createBlankNote(noteType, nextSortOrder = minOrder - 1)
+                pendingGroupForNewNote = ""
+            },
+            onSelect = { noteType ->
+                val targetGroup = pendingGroupForNewNote.trim()
+                showTypeChooser = false
+                pendingGroupForNewNote = ""
+                if (targetGroup.isNotEmpty() && collapsedGroups.contains(targetGroup)) {
+                    collapsedGroups = collapsedGroups - targetGroup
+                }
+                val minOrder = notes
+                    .filter { !it.isPinned && it.groupName.trim() == targetGroup }
+                    .minOfOrNull { it.sortOrder } ?: 0
+                editingNote = createBlankNote(
+                    noteType = noteType,
+                    nextSortOrder = minOrder - 1,
+                    groupName = targetGroup,
+                )
+            },
+        )
+    }
+
+    groupingNote?.let { target ->
+        NoteGroupPickerDialog(
+            note = target,
+            existingGroups = existingGroups,
+            onDismiss = { groupingNote = null },
+            onSelectGroup = { nextGroup ->
+                val clean = nextGroup.trim()
+                if (clean.isNotEmpty() && collapsedGroups.contains(clean)) {
+                    collapsedGroups = collapsedGroups - clean
+                }
+                onSetNoteGroup(target.id, clean)
+                groupingNote = null
+            },
+        )
+    }
+
+    renamingGroup?.let { oldName ->
+        RenameNoteGroupDialog(
+            currentName = oldName,
+            onDismiss = { renamingGroup = null },
+            onRename = { newName ->
+                val clean = newName.trim()
+                if (clean.isNotEmpty() && clean != oldName) {
+                    if (collapsedGroups.contains(oldName)) {
+                        collapsedGroups = (collapsedGroups - oldName) + clean
+                    }
+                    onRenameNoteGroup(oldName, clean)
+                }
+                renamingGroup = null
             },
         )
     }
@@ -342,160 +432,322 @@ fun NotesTabContent(
                     }
                 }
             }
+        } else if (isSearching) {
+            noteBucketItems(
+                bucketNotes = filteredNotes,
+                isSearching = true,
+                draggingNoteId = draggingNoteId,
+                elevatedNoteId = elevatedNoteId,
+                dragOffsetY = dragOffsetY,
+                listState = listState,
+                coroutineScope = coroutineScope,
+                haptics = haptics,
+                view = view,
+                getLatestNotes = { latestNotes },
+                getDragNotes = { dragNotes },
+                onSetDragNotes = { dragNotes = it },
+                onStartDrag = { note ->
+                    dragNotes = dragNotes ?: latestNotes
+                    pendingReorderIds = null
+                    pendingBucketKey = null
+                    draggingNoteId = note.id
+                    elevatedNoteId = note.id
+                    dragOffsetY = 0f
+                },
+                onAddDragOffset = { delta -> dragOffsetY += delta },
+                onSwapNotes = { updated, offsetAdjust ->
+                    dragNotes = updated
+                    dragOffsetY -= offsetAdjust
+                },
+                onEndDrag = { note ->
+                    val bucket = effectiveNoteBucket(note)
+                    val bucketIds = dragNotes?.filter { effectiveNoteBucket(it) == bucket }?.map { it.id }
+                    val allIds = dragNotes?.map { it.id }
+                    draggingNoteId = null
+                    dragOffsetY = 0f
+                    elevateBriefly(note.id)
+                    if (bucketIds != null && allIds != null) {
+                        pendingReorderIds = bucketIds
+                        pendingBucketKey = bucket
+                        latestOnReorderNotes(allIds)
+                    } else {
+                        dragNotes = null
+                    }
+                },
+                onCancelDrag = {
+                    draggingNoteId = null
+                    dragOffsetY = 0f
+                    dragNotes = null
+                    pendingReorderIds = null
+                    pendingBucketKey = null
+                    elevatedNoteId = null
+                },
+                onEdit = { editingNote = it },
+                onTogglePinned = onTogglePinned,
+                onRequestGroup = { groupingNote = it },
+                onRemoveFromGroup = { noteId -> onSetNoteGroup(noteId, "") },
+                onMoveUp = { noteId ->
+                    dragNotes = null
+                    pendingReorderIds = null
+                    pendingBucketKey = null
+                    elevateBriefly(noteId)
+                    onMoveNoteUp(noteId)
+                },
+                onMoveDown = { noteId ->
+                    dragNotes = null
+                    pendingReorderIds = null
+                    pendingBucketKey = null
+                    elevateBriefly(noteId)
+                    onMoveNoteDown(noteId)
+                },
+                onDelete = { note -> onDeleteNote(note.id, note.remoteId) },
+                onQuickUpdate = onSaveNote,
+            )
         } else {
-            itemsIndexed(
-                items = filteredNotes,
-                key = { _, note -> "note_${note.id}" },
-            ) { index, note ->
-                val isDragging = !isSearching && draggingNoteId == note.id
-                val isElevated = !isSearching && (isDragging || elevatedNoteId == note.id)
-                val scale by animateFloatAsState(
-                    targetValue = when {
-                        isDragging -> 1.03f
-                        isElevated -> 1.015f
-                        else -> 1f
+            if (pinnedNotes.isNotEmpty()) {
+                noteBucketItems(
+                    bucketNotes = pinnedNotes,
+                    isSearching = false,
+                    draggingNoteId = draggingNoteId,
+                    elevatedNoteId = elevatedNoteId,
+                    dragOffsetY = dragOffsetY,
+                    listState = listState,
+                    coroutineScope = coroutineScope,
+                    haptics = haptics,
+                    view = view,
+                    getLatestNotes = { latestNotes },
+                    getDragNotes = { dragNotes },
+                    onSetDragNotes = { dragNotes = it },
+                    onStartDrag = { note ->
+                        dragNotes = dragNotes ?: latestNotes
+                        pendingReorderIds = null
+                        pendingBucketKey = null
+                        draggingNoteId = note.id
+                        elevatedNoteId = note.id
+                        dragOffsetY = 0f
                     },
-                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
-                    label = "note_drag_scale",
-                )
-                val elevation by animateDpAsState(
-                    targetValue = when {
-                        isDragging -> 12.dp
-                        isElevated -> 6.dp
-                        else -> 0.dp
+                    onAddDragOffset = { delta -> dragOffsetY += delta },
+                    onSwapNotes = { updated, offsetAdjust ->
+                        dragNotes = updated
+                        dragOffsetY -= offsetAdjust
                     },
-                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
-                    label = "note_drag_elevation",
-                )
-
-                val dragModifier = Modifier
-                    .zIndex(if (isElevated) 10f else 0f)
-                    .graphicsLayer {
-                        translationY = if (isDragging) dragOffsetY else 0f
-                        scaleX = scale
-                        scaleY = scale
-                    }
-                    .let { base ->
-                        if (isDragging) base
-                        else base.animateItem(
-                            fadeOutSpec = null,
-                            placementSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMediumLow,
-                            ),
-                        )
-                    }
-                    .let { base ->
-                        if (isSearching) {
-                            base
+                    onEndDrag = { note ->
+                        val bucket = effectiveNoteBucket(note)
+                        val bucketIds = dragNotes?.filter { effectiveNoteBucket(it) == bucket }?.map { it.id }
+                        val allIds = dragNotes?.map { it.id }
+                        draggingNoteId = null
+                        dragOffsetY = 0f
+                        elevateBriefly(note.id)
+                        if (bucketIds != null && allIds != null) {
+                            pendingReorderIds = bucketIds
+                            pendingBucketKey = bucket
+                            latestOnReorderNotes(allIds)
                         } else {
-                            base.pointerInput(note.id, note.isPinned) {
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = {
-                                        dragNotes = dragNotes ?: latestNotes
-                                        pendingReorderIds = null
-                                        draggingNoteId = note.id
-                                        elevatedNoteId = note.id
-                                        dragOffsetY = 0f
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    },
-                                    onDrag = { change, dragAmount ->
-                                        change.consume()
-                                        dragOffsetY += dragAmount.y
-
-                                        val currentList = dragNotes ?: return@detectDragGesturesAfterLongPress
-                                        val visibleItems = listState.layoutInfo.visibleItemsInfo
-                                        val draggedItem = visibleItems.firstOrNull {
-                                            it.key == "note_${note.id}"
-                                        } ?: return@detectDragGesturesAfterLongPress
-
-                                        val draggedCenterY = draggedItem.offset + dragOffsetY + draggedItem.size / 2f
-                                        val targetItem = visibleItems.firstOrNull { item ->
-                                            val keyStr = item.key as? String ?: return@firstOrNull false
-                                            if (!keyStr.startsWith("note_") || keyStr == draggedItem.key) {
-                                                return@firstOrNull false
-                                            }
-                                            val tid = keyStr.removePrefix("note_").toLongOrNull() ?: return@firstOrNull false
-                                            val candidate = currentList.firstOrNull { it.id == tid } ?: return@firstOrNull false
-                                            candidate.isPinned == note.isPinned &&
-                                                draggedCenterY in item.offset.toFloat()..(item.offset + item.size).toFloat()
-                                        }
-
-                                        if (targetItem != null) {
-                                            val targetId = (targetItem.key as String).removePrefix("note_").toLongOrNull()
-                                            val fromIndex = currentList.indexOfFirst { it.id == note.id }
-                                            val toIndex = if (targetId != null) {
-                                                currentList.indexOfFirst { it.id == targetId }
-                                            } else {
-                                                -1
-                                            }
-                                            if (fromIndex != -1 && toIndex != -1 && fromIndex != toIndex) {
-                                                dragNotes = currentList.toMutableList().apply {
-                                                    add(toIndex, removeAt(fromIndex))
-                                                }
-                                                dragOffsetY -= (targetItem.offset - draggedItem.offset).toFloat()
-                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                            }
-                                        }
-
-                                        val viewportStart = listState.layoutInfo.viewportStartOffset
-                                        val viewportEnd = listState.layoutInfo.viewportEndOffset
-                                        val topEdge = draggedItem.offset + dragOffsetY
-                                        val bottomEdge = topEdge + draggedItem.size
-                                        if (topEdge < viewportStart + 110f) {
-                                            coroutineScope.launch { listState.scrollBy(-14f) }
-                                        } else if (bottomEdge > viewportEnd - 110f) {
-                                            coroutineScope.launch { listState.scrollBy(14f) }
-                                        }
-                                    },
-                                    onDragEnd = {
-                                        val finalIds = dragNotes?.map { it.id }
-                                        draggingNoteId = null
-                                        dragOffsetY = 0f
-                                        elevateBriefly(note.id)
-                                        if (finalIds != null) {
-                                            pendingReorderIds = finalIds
-                                            latestOnReorderNotes(finalIds)
-                                        } else {
-                                            dragNotes = null
-                                        }
-                                    },
-                                    onDragCancel = {
-                                        draggingNoteId = null
-                                        dragOffsetY = 0f
-                                        dragNotes = null
-                                        pendingReorderIds = null
-                                        elevatedNoteId = null
-                                    },
-                                )
-                            }
+                            dragNotes = null
                         }
-                    }
-
-                val canMoveUp = !isSearching && index > 0 && filteredNotes[index - 1].isPinned == note.isPinned
-                val canMoveDown = !isSearching && index < filteredNotes.lastIndex && filteredNotes[index + 1].isPinned == note.isPinned
-
-                NoteCard(
-                    modifier = dragModifier,
-                    note = note,
-                    shadowElevation = elevation,
-                    canMoveUp = canMoveUp,
-                    canMoveDown = canMoveDown,
-                    onClick = { editingNote = note },
-                    onTogglePinned = { onTogglePinned(note.id) },
-                    onMoveUp = {
+                    },
+                    onCancelDrag = {
+                        draggingNoteId = null
+                        dragOffsetY = 0f
                         dragNotes = null
                         pendingReorderIds = null
-                        elevateBriefly(note.id)
-                        onMoveNoteUp(note.id)
+                        pendingBucketKey = null
+                        elevatedNoteId = null
                     },
-                    onMoveDown = {
+                    onEdit = { editingNote = it },
+                    onTogglePinned = onTogglePinned,
+                    onRequestGroup = { groupingNote = it },
+                    onRemoveFromGroup = { noteId -> onSetNoteGroup(noteId, "") },
+                    onMoveUp = { noteId ->
                         dragNotes = null
                         pendingReorderIds = null
-                        elevateBriefly(note.id)
-                        onMoveNoteDown(note.id)
+                        pendingBucketKey = null
+                        elevateBriefly(noteId)
+                        onMoveNoteUp(noteId)
                     },
-                    onDelete = { onDeleteNote(note.id, note.remoteId) },
+                    onMoveDown = { noteId ->
+                        dragNotes = null
+                        pendingReorderIds = null
+                        pendingBucketKey = null
+                        elevateBriefly(noteId)
+                        onMoveNoteDown(noteId)
+                    },
+                    onDelete = { note -> onDeleteNote(note.id, note.remoteId) },
+                    onQuickUpdate = onSaveNote,
+                )
+            }
+
+            unpinnedGroups.forEach { groupName ->
+                val groupItems = unpinnedNotes.filter { it.groupName.trim() == groupName }
+                val isCollapsed = collapsedGroups.contains(groupName)
+
+                item(key = "group_hdr_$groupName") {
+                    NoteGroupHeader(
+                        groupName = groupName,
+                        count = groupItems.size,
+                        isCollapsed = isCollapsed,
+                        onToggleCollapse = {
+                            collapsedGroups = if (isCollapsed) {
+                                collapsedGroups - groupName
+                            } else {
+                                collapsedGroups + groupName
+                            }
+                        },
+                        onNewInGroup = {
+                            pendingGroupForNewNote = groupName
+                            showTypeChooser = true
+                        },
+                        onRenameGroup = { renamingGroup = groupName },
+                        onClearGroup = {
+                            collapsedGroups = collapsedGroups - groupName
+                            onClearNoteGroup(groupName)
+                        },
+                    )
+                }
+
+                if (!isCollapsed && groupItems.isNotEmpty()) {
+                    noteBucketItems(
+                        bucketNotes = groupItems,
+                        isSearching = false,
+                        draggingNoteId = draggingNoteId,
+                        elevatedNoteId = elevatedNoteId,
+                        dragOffsetY = dragOffsetY,
+                        listState = listState,
+                        coroutineScope = coroutineScope,
+                        haptics = haptics,
+                        view = view,
+                        getLatestNotes = { latestNotes },
+                        getDragNotes = { dragNotes },
+                        onSetDragNotes = { dragNotes = it },
+                        onStartDrag = { note ->
+                            dragNotes = dragNotes ?: latestNotes
+                            pendingReorderIds = null
+                            pendingBucketKey = null
+                            draggingNoteId = note.id
+                            elevatedNoteId = note.id
+                            dragOffsetY = 0f
+                        },
+                        onAddDragOffset = { delta -> dragOffsetY += delta },
+                        onSwapNotes = { updated, offsetAdjust ->
+                            dragNotes = updated
+                            dragOffsetY -= offsetAdjust
+                        },
+                        onEndDrag = { note ->
+                            val bucket = effectiveNoteBucket(note)
+                            val bucketIds = dragNotes?.filter { effectiveNoteBucket(it) == bucket }?.map { it.id }
+                            val allIds = dragNotes?.map { it.id }
+                            draggingNoteId = null
+                            dragOffsetY = 0f
+                            elevateBriefly(note.id)
+                            if (bucketIds != null && allIds != null) {
+                                pendingReorderIds = bucketIds
+                                pendingBucketKey = bucket
+                                latestOnReorderNotes(allIds)
+                            } else {
+                                dragNotes = null
+                            }
+                        },
+                        onCancelDrag = {
+                            draggingNoteId = null
+                            dragOffsetY = 0f
+                            dragNotes = null
+                            pendingReorderIds = null
+                            pendingBucketKey = null
+                            elevatedNoteId = null
+                        },
+                        onEdit = { editingNote = it },
+                        onTogglePinned = onTogglePinned,
+                        onRequestGroup = { groupingNote = it },
+                        onRemoveFromGroup = { noteId -> onSetNoteGroup(noteId, "") },
+                        onMoveUp = { noteId ->
+                            dragNotes = null
+                            pendingReorderIds = null
+                            pendingBucketKey = null
+                            elevateBriefly(noteId)
+                            onMoveNoteUp(noteId)
+                        },
+                        onMoveDown = { noteId ->
+                            dragNotes = null
+                            pendingReorderIds = null
+                            pendingBucketKey = null
+                            elevateBriefly(noteId)
+                            onMoveNoteDown(noteId)
+                        },
+                        onDelete = { note -> onDeleteNote(note.id, note.remoteId) },
+                        onQuickUpdate = onSaveNote,
+                    )
+                }
+            }
+
+            if (ungroupedNotes.isNotEmpty()) {
+                noteBucketItems(
+                    bucketNotes = ungroupedNotes,
+                    isSearching = false,
+                    draggingNoteId = draggingNoteId,
+                    elevatedNoteId = elevatedNoteId,
+                    dragOffsetY = dragOffsetY,
+                    listState = listState,
+                    coroutineScope = coroutineScope,
+                    haptics = haptics,
+                    view = view,
+                    getLatestNotes = { latestNotes },
+                    getDragNotes = { dragNotes },
+                    onSetDragNotes = { dragNotes = it },
+                    onStartDrag = { note ->
+                        dragNotes = dragNotes ?: latestNotes
+                        pendingReorderIds = null
+                        pendingBucketKey = null
+                        draggingNoteId = note.id
+                        elevatedNoteId = note.id
+                        dragOffsetY = 0f
+                    },
+                    onAddDragOffset = { delta -> dragOffsetY += delta },
+                    onSwapNotes = { updated, offsetAdjust ->
+                        dragNotes = updated
+                        dragOffsetY -= offsetAdjust
+                    },
+                    onEndDrag = { note ->
+                        val bucket = effectiveNoteBucket(note)
+                        val bucketIds = dragNotes?.filter { effectiveNoteBucket(it) == bucket }?.map { it.id }
+                        val allIds = dragNotes?.map { it.id }
+                        draggingNoteId = null
+                        dragOffsetY = 0f
+                        elevateBriefly(note.id)
+                        if (bucketIds != null && allIds != null) {
+                            pendingReorderIds = bucketIds
+                            pendingBucketKey = bucket
+                            latestOnReorderNotes(allIds)
+                        } else {
+                            dragNotes = null
+                        }
+                    },
+                    onCancelDrag = {
+                        draggingNoteId = null
+                        dragOffsetY = 0f
+                        dragNotes = null
+                        pendingReorderIds = null
+                        pendingBucketKey = null
+                        elevatedNoteId = null
+                    },
+                    onEdit = { editingNote = it },
+                    onTogglePinned = onTogglePinned,
+                    onRequestGroup = { groupingNote = it },
+                    onRemoveFromGroup = { noteId -> onSetNoteGroup(noteId, "") },
+                    onMoveUp = { noteId ->
+                        dragNotes = null
+                        pendingReorderIds = null
+                        pendingBucketKey = null
+                        elevateBriefly(noteId)
+                        onMoveNoteUp(noteId)
+                    },
+                    onMoveDown = { noteId ->
+                        dragNotes = null
+                        pendingReorderIds = null
+                        pendingBucketKey = null
+                        elevateBriefly(noteId)
+                        onMoveNoteDown(noteId)
+                    },
+                    onDelete = { note -> onDeleteNote(note.id, note.remoteId) },
                     onQuickUpdate = onSaveNote,
                 )
             }
@@ -507,7 +759,259 @@ fun NotesTabContent(
     }
 }
 
-private fun createBlankNote(noteType: String, nextSortOrder: Int): NoteEntity {
+private fun LazyListScope.noteBucketItems(
+    bucketNotes: List<NoteEntity>,
+    isSearching: Boolean,
+    draggingNoteId: Long?,
+    elevatedNoteId: Long?,
+    dragOffsetY: Float,
+    listState: LazyListState,
+    coroutineScope: CoroutineScope,
+    haptics: HapticFeedback,
+    view: View,
+    getLatestNotes: () -> List<NoteEntity>,
+    getDragNotes: () -> List<NoteEntity>?,
+    onSetDragNotes: (List<NoteEntity>?) -> Unit,
+    onStartDrag: (NoteEntity) -> Unit,
+    onAddDragOffset: (Float) -> Unit,
+    onSwapNotes: (List<NoteEntity>, Float) -> Unit,
+    onEndDrag: (NoteEntity) -> Unit,
+    onCancelDrag: () -> Unit,
+    onEdit: (NoteEntity) -> Unit,
+    onTogglePinned: (Long) -> Unit,
+    onRequestGroup: (NoteEntity) -> Unit,
+    onRemoveFromGroup: (Long) -> Unit,
+    onMoveUp: (Long) -> Unit,
+    onMoveDown: (Long) -> Unit,
+    onDelete: (NoteEntity) -> Unit,
+    onQuickUpdate: (NoteEntity) -> Unit,
+) {
+    itemsIndexed(
+        items = bucketNotes,
+        key = { _, note -> "note_${note.id}" },
+    ) { index, note ->
+        val isDragging = !isSearching && draggingNoteId == note.id
+        val isElevated = !isSearching && (isDragging || elevatedNoteId == note.id)
+        val scale by animateFloatAsState(
+            targetValue = when {
+                isDragging -> 1.03f
+                isElevated -> 1.015f
+                else -> 1f
+            },
+            animationSpec = spring(stiffness = Spring.StiffnessMedium),
+            label = "note_drag_scale",
+        )
+        val elevation by animateDpAsState(
+            targetValue = when {
+                isDragging -> 12.dp
+                isElevated -> 6.dp
+                else -> 0.dp
+            },
+            animationSpec = spring(stiffness = Spring.StiffnessMedium),
+            label = "note_drag_elevation",
+        )
+
+        val dragModifier = Modifier
+            .zIndex(if (isElevated) 10f else 0f)
+            .graphicsLayer {
+                translationY = if (isDragging) dragOffsetY else 0f
+                scaleX = scale
+                scaleY = scale
+            }
+            .let { base ->
+                if (isDragging) base
+                else base.animateItem(
+                    fadeOutSpec = null,
+                    placementSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                )
+            }
+            .let { base ->
+                if (isSearching) {
+                    base
+                } else {
+                    base.pointerInput(note.id, note.isPinned, note.groupName) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                if (getDragNotes() == null) {
+                                    onSetDragNotes(getLatestNotes())
+                                }
+                                onStartDrag(note)
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                onAddDragOffset(dragAmount.y)
+
+                                val currentList = getDragNotes() ?: return@detectDragGesturesAfterLongPress
+                                val visibleItems = listState.layoutInfo.visibleItemsInfo
+                                val draggedItem = visibleItems.firstOrNull {
+                                    it.key == "note_${note.id}"
+                                } ?: return@detectDragGesturesAfterLongPress
+
+                                val noteBucket = effectiveNoteBucket(note)
+                                val draggedCenterY = draggedItem.offset + dragOffsetY + draggedItem.size / 2f
+                                val targetItem = visibleItems.firstOrNull { item ->
+                                    val keyStr = item.key as? String ?: return@firstOrNull false
+                                    if (!keyStr.startsWith("note_") || keyStr == draggedItem.key) {
+                                        return@firstOrNull false
+                                    }
+                                    val tid = keyStr.removePrefix("note_").toLongOrNull() ?: return@firstOrNull false
+                                    val candidate = currentList.firstOrNull { it.id == tid } ?: return@firstOrNull false
+                                    effectiveNoteBucket(candidate) == noteBucket &&
+                                        draggedCenterY in item.offset.toFloat()..(item.offset + item.size).toFloat()
+                                }
+
+                                if (targetItem != null) {
+                                    val targetId = (targetItem.key as String).removePrefix("note_").toLongOrNull()
+                                    val fromIndex = currentList.indexOfFirst { it.id == note.id }
+                                    val toIndex = if (targetId != null) {
+                                        currentList.indexOfFirst { it.id == targetId }
+                                    } else {
+                                        -1
+                                    }
+                                    if (fromIndex != -1 && toIndex != -1 && fromIndex != toIndex) {
+                                        val updated = currentList.toMutableList().apply {
+                                            add(toIndex, removeAt(fromIndex))
+                                        }
+                                        onSwapNotes(updated, (targetItem.offset - draggedItem.offset).toFloat())
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    }
+                                }
+
+                                val viewportStart = listState.layoutInfo.viewportStartOffset
+                                val viewportEnd = listState.layoutInfo.viewportEndOffset
+                                val topEdge = draggedItem.offset + dragOffsetY
+                                val bottomEdge = topEdge + draggedItem.size
+                                if (topEdge < viewportStart + 110f) {
+                                    coroutineScope.launch { listState.scrollBy(-14f) }
+                                } else if (bottomEdge > viewportEnd - 110f) {
+                                    coroutineScope.launch { listState.scrollBy(14f) }
+                                }
+                            },
+                            onDragEnd = { onEndDrag(note) },
+                            onDragCancel = onCancelDrag,
+                        )
+                    }
+                }
+            }
+
+        val canMoveUp = !isSearching && index > 0
+        val canMoveDown = !isSearching && index < bucketNotes.lastIndex
+
+        NoteCard(
+            modifier = dragModifier,
+            note = note,
+            shadowElevation = elevation,
+            canMoveUp = canMoveUp,
+            canMoveDown = canMoveDown,
+            onClick = { onEdit(note) },
+            onTogglePinned = { onTogglePinned(note.id) },
+            onRequestGroup = { onRequestGroup(note) },
+            onRemoveFromGroup = { onRemoveFromGroup(note.id) },
+            onMoveUp = { onMoveUp(note.id) },
+            onMoveDown = { onMoveDown(note.id) },
+            onDelete = { onDelete(note) },
+            onQuickUpdate = onQuickUpdate,
+        )
+    }
+}
+
+@Composable
+private fun NoteGroupHeader(
+    groupName: String,
+    count: Int,
+    isCollapsed: Boolean,
+    onToggleCollapse: () -> Unit,
+    onNewInGroup: () -> Unit,
+    onRenameGroup: () -> Unit,
+    onClearGroup: () -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onToggleCollapse)
+                .padding(horizontal = 4.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = painterResource(
+                    id = if (isCollapsed) R.drawable.ic_arrow_down else R.drawable.ic_arrow_up,
+                ),
+                contentDescription = if (isCollapsed) "Expand group" else "Collapse group",
+                tint = TextMuted,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "$groupName ($count)",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        Box {
+            Text(
+                text = "⋮",
+                color = TextMuted,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { menuExpanded = true }
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+                containerColor = SurfaceElevatedDark,
+                border = BorderStroke(1.dp, BorderSubtle),
+                modifier = Modifier.widthIn(min = 170.dp),
+            ) {
+                DropdownMenuItem(
+                    text = { Text("+ New note", color = PrimarySky, fontSize = 14.sp) },
+                    onClick = {
+                        menuExpanded = false
+                        onNewInGroup()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Rename group", color = TextPrimary, fontSize = 14.sp) },
+                    onClick = {
+                        menuExpanded = false
+                        onRenameGroup()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Ungroup all", color = ErrorCoral, fontSize = 14.sp) },
+                    onClick = {
+                        menuExpanded = false
+                        onClearGroup()
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun createBlankNote(
+    noteType: String,
+    nextSortOrder: Int,
+    groupName: String = "",
+): NoteEntity {
     val initialItemsJson = when (noteType) {
         NoteTypes.CHECKLIST -> NoteItemsCodec.encodeChecklist(listOf(ChecklistNoteItem(text = "")))
         NoteTypes.SPECIAL -> NoteItemsCodec.encodeSpecialRows(listOf(SpecialNoteRow()))
@@ -516,6 +1020,7 @@ private fun createBlankNote(noteType: String, nextSortOrder: Int): NoteEntity {
     return NoteEntity(
         noteType = noteType,
         itemsJson = initialItemsJson,
+        groupName = groupName,
         sortOrder = nextSortOrder,
     )
 }
@@ -583,6 +1088,168 @@ private fun NoteTypeOptionCard(
 }
 
 @Composable
+private fun NoteGroupPickerDialog(
+    note: NoteEntity,
+    existingGroups: List<String>,
+    onDismiss: () -> Unit,
+    onSelectGroup: (String) -> Unit,
+) {
+    var draftGroup by remember(note.id) { mutableStateOf("") }
+    val currentGroup = note.groupName.trim()
+    val selectableExisting = remember(existingGroups, currentGroup) {
+        existingGroups.filter { it != currentGroup }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceElevatedDark,
+        titleContentColor = TextPrimary,
+        title = {
+            Text(
+                text = if (currentGroup.isEmpty()) "Add to group" else "Move to group",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 18.sp,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = draftGroup,
+                        onValueChange = { draftGroup = it },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        placeholder = { Text("New group", color = TextMuted, fontSize = 14.sp) },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = PrimarySky,
+                            unfocusedBorderColor = BorderSubtle,
+                            focusedContainerColor = SurfaceDark,
+                            unfocusedContainerColor = SurfaceDark,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            cursorColor = PrimarySky,
+                        ),
+                    )
+                    TextButton(
+                        enabled = draftGroup.trim().isNotEmpty(),
+                        onClick = { onSelectGroup(draftGroup.trim()) },
+                    ) {
+                        Text("Add", color = if (draftGroup.trim().isNotEmpty()) PrimarySky else TextMuted)
+                    }
+                }
+
+                if (selectableExisting.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        selectableExisting.forEach { group ->
+                            Surface(
+                                onClick = { onSelectGroup(group) },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                color = SurfaceDark,
+                                border = BorderStroke(1.dp, BorderSubtle),
+                            ) {
+                                Text(
+                                    text = group,
+                                    color = TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (currentGroup.isNotEmpty()) {
+                    Surface(
+                        onClick = { onSelectGroup("") },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, ErrorCoral.copy(alpha = 0.4f)),
+                    ) {
+                        Text(
+                            text = "Remove from $currentGroup",
+                            color = ErrorCoral,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = TextSecondary)
+            }
+        },
+    )
+}
+
+@Composable
+private fun RenameNoteGroupDialog(
+    currentName: String,
+    onDismiss: () -> Unit,
+    onRename: (String) -> Unit,
+) {
+    var draftName by remember(currentName) { mutableStateOf(currentName) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceElevatedDark,
+        titleContentColor = TextPrimary,
+        title = {
+            Text(
+                text = "Rename group",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 18.sp,
+            )
+        },
+        text = {
+            OutlinedTextField(
+                value = draftName,
+                onValueChange = { draftName = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text("Group name", color = TextMuted, fontSize = 14.sp) },
+                shape = RoundedCornerShape(10.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = PrimarySky,
+                    unfocusedBorderColor = BorderSubtle,
+                    focusedContainerColor = SurfaceDark,
+                    unfocusedContainerColor = SurfaceDark,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary,
+                    cursorColor = PrimarySky,
+                ),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = draftName.trim().isNotEmpty(),
+                onClick = { onRename(draftName.trim()) },
+            ) {
+                Text("Save", color = if (draftName.trim().isNotEmpty()) PrimarySky else TextMuted)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = TextSecondary)
+            }
+        },
+    )
+}
+
+@Composable
 private fun NoteCard(
     modifier: Modifier = Modifier,
     note: NoteEntity,
@@ -591,11 +1258,15 @@ private fun NoteCard(
     canMoveDown: Boolean = false,
     onClick: () -> Unit,
     onTogglePinned: () -> Unit,
+    onRequestGroup: () -> Unit,
+    onRemoveFromGroup: () -> Unit,
     onMoveUp: () -> Unit = {},
     onMoveDown: () -> Unit = {},
     onDelete: () -> Unit,
     onQuickUpdate: (NoteEntity) -> Unit,
 ) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
     Surface(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
@@ -641,28 +1312,74 @@ private fun NoteCard(
                         .clickable(enabled = canMoveDown, onClick = onMoveDown)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
-                Text(
-                    text = if (note.isPinned) "Pinned" else "Pin",
-                    color = if (note.isPinned) PrimarySky else TextMuted,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(
-                            if (note.isPinned) PrimaryContainerDark else Color.Transparent,
+                Box {
+                    Text(
+                        text = "⋮",
+                        color = TextSecondary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { menuExpanded = true }
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        containerColor = SurfaceElevatedDark,
+                        border = BorderStroke(1.dp, BorderSubtle),
+                        modifier = Modifier.widthIn(min = 175.dp),
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (note.isPinned) "Unpin" else "Pin",
+                                    color = if (note.isPinned) PrimarySky else TextPrimary,
+                                    fontSize = 14.sp,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onTogglePinned()
+                            },
                         )
-                        .clickable(onClick = onTogglePinned)
-                        .padding(horizontal = 7.dp, vertical = 3.dp),
-                )
-                Text(
-                    text = "×",
-                    color = TextMuted,
-                    fontSize = 17.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onDelete)
-                        .padding(horizontal = 6.dp, vertical = 1.dp),
-                )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (note.groupName.isBlank()) "Add to group" else "Move to group",
+                                    color = TextPrimary,
+                                    fontSize = 14.sp,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onRequestGroup()
+                            },
+                        )
+                        if (note.groupName.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Remove from group",
+                                        color = TextSecondary,
+                                        fontSize = 14.sp,
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRemoveFromGroup()
+                                },
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Delete", color = ErrorCoral, fontSize = 14.sp) },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete()
+                            },
+                        )
+                    }
+                }
             }
 
             when (note.noteType) {

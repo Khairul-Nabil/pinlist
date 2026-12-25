@@ -98,7 +98,7 @@ export function App() {
   const fetchNotes = useCallback(async () => {
     const { data, error } = await supabase
       .from('notes')
-      .select('id,user_id,note_type,title,body,items,left_header,right_header,is_pinned,sort_order,created_at,updated_at')
+      .select('id,user_id,note_type,title,body,items,left_header,right_header,group_name,is_pinned,sort_order,created_at,updated_at')
       .order('is_pinned', { ascending: false })
       .order('sort_order', { ascending: true })
       .order('updated_at', { ascending: false });
@@ -189,6 +189,7 @@ export function App() {
     if (!session) return;
     const payload: NoteRow = {
       ...note,
+      group_name: (note.group_name ?? '').trim(),
       user_id: session.user.id,
       updated_at: new Date().toISOString(),
     };
@@ -211,8 +212,12 @@ export function App() {
 
   async function handleToggleNotePinned(note: NoteRow) {
     const targetPinned = !note.is_pinned;
+    const targetGroup = targetPinned ? '' : (note.group_name ?? '').trim();
     const minGroupOrder = notes
-      .filter((n) => n.is_pinned === targetPinned)
+      .filter((n) => {
+        if (n.is_pinned !== targetPinned) return false;
+        return targetPinned ? true : (n.group_name ?? '').trim() === targetGroup;
+      })
       .reduce((min, n) => Math.min(min, n.sort_order), 0);
     await handleSaveNote({
       ...note,
@@ -221,20 +226,87 @@ export function App() {
     });
   }
 
+  async function handleSetNoteGroup(note: NoteRow, groupName: string) {
+    const cleanGroup = groupName.trim();
+    const minBucketOrder = notes
+      .filter((n) => !n.is_pinned && (n.group_name ?? '').trim() === cleanGroup)
+      .reduce((min, n) => Math.min(min, n.sort_order), 0);
+    await handleSaveNote({
+      ...note,
+      group_name: cleanGroup,
+      sort_order: note.is_pinned ? note.sort_order : minBucketOrder - 1,
+    });
+  }
+
+  async function handleRenameNoteGroup(oldName: string, newName: string) {
+    if (!session) return;
+    const cleanOld = oldName.trim();
+    const cleanNew = newName.trim();
+    if (!cleanOld || !cleanNew || cleanOld === cleanNew) return;
+    const now = new Date().toISOString();
+    const matching = notes.filter((n) => (n.group_name ?? '').trim() === cleanOld);
+    if (matching.length === 0) return;
+
+    const updatedRows = matching.map((n) => ({
+      ...n,
+      group_name: cleanNew,
+      updated_at: now,
+    }));
+    const byId = new Map(updatedRows.map((n) => [n.id, n]));
+    setNotes((prev) => prev.map((n) => byId.get(n.id) ?? n));
+
+    const { error } = await supabase.from('notes').upsert(updatedRows, { onConflict: 'id' });
+    if (error) {
+      setErrorMsg(error.message);
+      void fetchNotes();
+    }
+  }
+
+  async function handleClearNoteGroup(groupName: string) {
+    if (!session) return;
+    const cleanGroup = groupName.trim();
+    if (!cleanGroup) return;
+    const now = new Date().toISOString();
+    const matching = notes.filter((n) => (n.group_name ?? '').trim() === cleanGroup);
+    if (matching.length === 0) return;
+
+    const minUngroupedOrder = notes
+      .filter((n) => !n.is_pinned && !(n.group_name ?? '').trim())
+      .reduce((min, n) => Math.min(min, n.sort_order), 0);
+
+    const updatedRows = matching.map((n, idx) => ({
+      ...n,
+      group_name: '',
+      sort_order: n.is_pinned ? n.sort_order : minUngroupedOrder - matching.length + idx,
+      updated_at: now,
+    }));
+    const byId = new Map(updatedRows.map((n) => [n.id, n]));
+    setNotes((prev) => prev.map((n) => byId.get(n.id) ?? n));
+
+    const { error } = await supabase.from('notes').upsert(updatedRows, { onConflict: 'id' });
+    if (error) {
+      setErrorMsg(error.message);
+      void fetchNotes();
+    }
+  }
+
+  function applyNoteBucketOrder(allNotes: NoteRow[], reorderedGroup: NoteRow[]): NoteRow[] {
+    if (reorderedGroup.length === 0) return allNotes;
+    const bucketIds = new Set(reorderedGroup.map((n) => n.id));
+    let cursor = 0;
+    return allNotes.map((n) => (bucketIds.has(n.id) ? reorderedGroup[cursor++] ?? n : n));
+  }
+
   async function handleReorderNotes(reorderedGroup: NoteRow[]) {
     if (!session || reorderedGroup.length === 0) return;
     const now = new Date().toISOString();
-    const targetPinned = reorderedGroup[0].is_pinned;
     const updatedGroup = reorderedGroup.map((n, i) => ({
       ...n,
       sort_order: i,
       updated_at: now,
     }));
 
-    setNotes((prev) => {
-      const others = prev.filter((n) => n.is_pinned !== targetPinned);
-      return targetPinned ? [...updatedGroup, ...others] : [...others, ...updatedGroup];
-    });
+    setNotes((prev) => applyNoteBucketOrder(prev, updatedGroup));
 
     const { error } = await supabase.from('notes').upsert(updatedGroup, { onConflict: 'id' });
     if (error) {
@@ -670,14 +742,12 @@ export function App() {
           userId={session.user.id}
           onSaveNote={handleSaveNote}
           onTogglePinned={handleToggleNotePinned}
+          onSetNoteGroup={handleSetNoteGroup}
+          onRenameNoteGroup={handleRenameNoteGroup}
+          onClearNoteGroup={handleClearNoteGroup}
           onReorderNotes={handleReorderNotes}
           onPreviewNotesOrder={(reorderedGroup) => {
-            if (reorderedGroup.length === 0) return;
-            const targetPinned = reorderedGroup[0].is_pinned;
-            setNotes((prev) => {
-              const others = prev.filter((n) => n.is_pinned !== targetPinned);
-              return targetPinned ? [...reorderedGroup, ...others] : [...others, ...reorderedGroup];
-            });
+            setNotes((prev) => applyNoteBucketOrder(prev, reorderedGroup));
           }}
           onDragActiveChange={(active) => {
             noteDragActiveRef.current = active;

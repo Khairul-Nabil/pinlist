@@ -33,6 +33,7 @@ export interface NoteRow {
   items: ChecklistNoteItem[] | SpecialNoteRow[];
   left_header: string;
   right_header: string;
+  group_name?: string;
   is_pinned: boolean;
   sort_order: number;
   created_at: string;
