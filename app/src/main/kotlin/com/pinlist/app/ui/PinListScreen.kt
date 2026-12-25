@@ -140,6 +140,8 @@ fun PinListScreen(
     onClearNoteGroup: (String) -> Unit,
     onMoveNoteUp: (Long) -> Unit,
     onMoveNoteDown: (Long) -> Unit,
+    onMoveNoteToTop: (Long) -> Unit,
+    onMoveNoteToBottom: (Long) -> Unit,
     onReorderNotes: (List<Long>) -> Unit,
     onDeleteNote: (Long, String) -> Unit,
     onTogglePinning: (Boolean) -> Unit,
@@ -285,6 +287,8 @@ fun PinListScreen(
                 onClearNoteGroup = onClearNoteGroup,
                 onMoveNoteUp = onMoveNoteUp,
                 onMoveNoteDown = onMoveNoteDown,
+                onMoveNoteToTop = onMoveNoteToTop,
+                onMoveNoteToBottom = onMoveNoteToBottom,
                 onReorderNotes = onReorderNotes,
                 onDeleteNote = onDeleteNote,
             )

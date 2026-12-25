@@ -65,7 +65,17 @@ interface NoteDao {
     suspend fun hardDeleteById(id: Long)
 
     @Transaction
-    suspend fun moveNote(noteId: Long, delta: Int): Boolean {
+    suspend fun moveNote(noteId: Long, delta: Int): Boolean =
+        moveNoteInBucket(noteId) { currentIndex, _ -> currentIndex + delta }
+
+    @Transaction
+    suspend fun moveNoteToEdge(noteId: Long, toTop: Boolean): Boolean =
+        moveNoteInBucket(noteId) { _, lastIndex -> if (toTop) 0 else lastIndex }
+
+    private suspend fun moveNoteInBucket(
+        noteId: Long,
+        computeTargetIndex: (currentIndex: Int, lastIndex: Int) -> Int,
+    ): Boolean {
         val target = findById(noteId) ?: return false
         val bucketKeyGroup = if (target.isPinned) "" else target.groupName
         val group = if (target.isPinned) {
@@ -74,8 +84,9 @@ interface NoteDao {
             getNotesByBucketOrdered(false, bucketKeyGroup)
         }.toMutableList()
         val currentIndex = group.indexOfFirst { it.id == noteId }
-        val targetIndex = currentIndex + delta
-        if (currentIndex == -1 || targetIndex !in group.indices) return false
+        if (currentIndex == -1) return false
+        val targetIndex = computeTargetIndex(currentIndex, group.lastIndex)
+        if (targetIndex !in group.indices || targetIndex == currentIndex) return false
 
         val moved = group.removeAt(currentIndex)
         group.add(targetIndex, moved)

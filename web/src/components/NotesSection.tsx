@@ -440,12 +440,16 @@ export function NotesSection({
     void onReorderNotes(group);
   }
 
-  async function moveNoteInGroup(note: NoteRow, delta: number) {
+  async function reorderBucketToIndex(
+    note: NoteRow,
+    getTargetIndex: (idx: number, len: number) => number,
+  ) {
     const bucket = effectiveBucket(note);
     const group = notes.filter((n) => effectiveBucket(n) === bucket);
     const idx = group.findIndex((n) => n.id === note.id);
-    const target = idx + delta;
-    if (idx === -1 || target < 0 || target >= group.length) return;
+    if (idx === -1) return;
+    const target = getTargetIndex(idx, group.length);
+    if (target < 0 || target >= group.length || target === idx) return;
 
     setElevatedId(note.id);
     window.setTimeout(() => {
@@ -456,6 +460,10 @@ export function NotesSection({
     const [moved] = reordered.splice(idx, 1);
     reordered.splice(target, 0, moved);
     await onReorderNotes(reordered);
+  }
+
+  async function moveNoteInGroup(note: NoteRow, delta: number) {
+    await reorderBucketToIndex(note, (idx) => idx + delta);
   }
 
   function openNewNote(noteType: NoteType) {
@@ -590,6 +598,32 @@ export function NotesSection({
                 >
                   {note.is_pinned ? 'Unpin' : 'Pin'}
                 </button>
+                {canMoveUp && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="note-menu-item"
+                    onClick={() => {
+                      setOpenMenuNoteId(null);
+                      void reorderBucketToIndex(note, () => 0);
+                    }}
+                  >
+                    Move to top
+                  </button>
+                )}
+                {canMoveDown && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="note-menu-item"
+                    onClick={() => {
+                      setOpenMenuNoteId(null);
+                      void reorderBucketToIndex(note, (_, len) => len - 1);
+                    }}
+                  >
+                    Move to bottom
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"

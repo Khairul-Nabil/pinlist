@@ -62,6 +62,10 @@ class NoteRepository(private val noteDao: NoteDao) {
 
     suspend fun moveNoteDown(noteId: Long): Boolean = noteDao.moveNote(noteId, +1)
 
+    suspend fun moveNoteToTop(noteId: Long): Boolean = noteDao.moveNoteToEdge(noteId, toTop = true)
+
+    suspend fun moveNoteToBottom(noteId: Long): Boolean = noteDao.moveNoteToEdge(noteId, toTop = false)
+
     suspend fun reorderNotes(orderedIds: List<Long>) = noteDao.reorderNotes(orderedIds)
 
     suspend fun deleteNote(noteId: Long, remoteId: String = "") {

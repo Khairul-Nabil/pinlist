@@ -123,6 +123,8 @@ class MainActivity : ComponentActivity() {
                     onClearNoteGroup = viewModel::clearNoteGroup,
                     onMoveNoteUp = viewModel::moveNoteUp,
                     onMoveNoteDown = viewModel::moveNoteDown,
+                    onMoveNoteToTop = viewModel::moveNoteToTop,
+                    onMoveNoteToBottom = viewModel::moveNoteToBottom,
                     onReorderNotes = viewModel::reorderNotes,
                     onDeleteNote = viewModel::deleteNote,
                     onTogglePinning = viewModel::setPinningEnabled,

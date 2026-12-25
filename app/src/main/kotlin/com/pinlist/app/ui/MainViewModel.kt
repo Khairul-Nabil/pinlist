@@ -263,6 +263,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun moveNoteToTop(noteId: Long) {
+        viewModelScope.launch {
+            if (noteRepository.moveNoteToTop(noteId)) {
+                syncManager.requestSyncAsync()
+            }
+        }
+    }
+
+    fun moveNoteToBottom(noteId: Long) {
+        viewModelScope.launch {
+            if (noteRepository.moveNoteToBottom(noteId)) {
+                syncManager.requestSyncAsync()
+            }
+        }
+    }
+
     fun reorderNotes(orderedIds: List<Long>) {
         viewModelScope.launch {
             noteRepository.reorderNotes(orderedIds)
