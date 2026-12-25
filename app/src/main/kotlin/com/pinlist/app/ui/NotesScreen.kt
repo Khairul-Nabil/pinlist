@@ -1353,6 +1353,17 @@ private fun NoteEditorDialog(
                                     specialRows = specialRows + newRow
                                     focusRowId = newRow.id
                                 },
+                                onDuplicateRow = { index ->
+                                    val src = specialRows.getOrNull(index) ?: return@SpecialNoteLedgerEditor
+                                    val copyRow = src.copy(
+                                        id = java.util.UUID.randomUUID().toString(),
+                                        done = false,
+                                    )
+                                    val next = specialRows.toMutableList()
+                                    next.add(index + 1, copyRow)
+                                    specialRows = next
+                                    focusRowId = copyRow.id
+                                },
                             )
                         }
                     }
@@ -1377,6 +1388,7 @@ private fun SpecialNoteLedgerEditor(
     onAddColumn: () -> Unit,
     onRemoveExtraColumn: (Int) -> Unit,
     onAddRowAndFocus: () -> Unit,
+    onDuplicateRow: (Int) -> Unit,
 ) {
     val totalCols = 2 + extraHeaders.size
     val isMultiCol = extraHeaders.isNotEmpty()
@@ -1611,6 +1623,13 @@ private fun SpecialNoteLedgerEditor(
                                 onDismissRequest = { rowMenuOpen = false },
                                 containerColor = SurfaceElevatedDark,
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text("Copy row below", color = PrimarySky, fontSize = 13.sp) },
+                                    onClick = {
+                                        rowMenuOpen = false
+                                        onDuplicateRow(index)
+                                    },
+                                )
                                 if (index > 0) {
                                     DropdownMenuItem(
                                         text = { Text("Move up", color = TextPrimary, fontSize = 13.sp) },

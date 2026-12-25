@@ -130,6 +130,25 @@ function SearchIconSvg() {
   );
 }
 
+function CopyRowSvg() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </svg>
+  );
+}
+
 interface NotesSectionProps {
   notes: NoteRow[];
   userId: string;
@@ -904,6 +923,24 @@ function NoteEditorModal({
     setPendingFocusId(newRow.id);
   }
 
+  function duplicateSpecialRow(idx: number) {
+    const src = specialRows[idx];
+    if (!src) return;
+    const copyRow: SpecialNoteRow = {
+      id: makeId(),
+      left: src.left,
+      right: src.right,
+      extras: src.extras ? [...src.extras] : undefined,
+      done: false,
+    };
+    setSpecialRows((prev) => {
+      const next = [...prev];
+      next.splice(idx + 1, 0, copyRow);
+      return next;
+    });
+    setPendingFocusId(copyRow.id);
+  }
+
   function addSpecialColumn() {
     const colNum = extraHeaders.length + 3;
     setExtraHeaders((prev) => [...prev, `Column ${colNum}`]);
@@ -1126,7 +1163,7 @@ function NoteEditorModal({
           const totalCols = 2 + extraHeaders.length;
           const isMultiCol = extraHeaders.length > 0;
           const gridStyle = isMultiCol
-            ? { gridTemplateColumns: `28px repeat(${totalCols}, minmax(150px, 1fr)) 62px` }
+            ? { gridTemplateColumns: `28px repeat(${totalCols}, minmax(150px, 1fr)) 82px` }
             : undefined;
           return (
             <div className="ledger-editor-wrap">
@@ -1254,6 +1291,15 @@ function NoteEditorModal({
                         ))}
 
                         <div className="ledger-actions-col">
+                          <button
+                            type="button"
+                            className="ledger-mini-btn"
+                            onClick={() => duplicateSpecialRow(idx)}
+                            aria-label="Copy row below"
+                            title="Copy row below"
+                          >
+                            <CopyRowSvg />
+                          </button>
                           <button
                             type="button"
                             className="ledger-mini-btn"
