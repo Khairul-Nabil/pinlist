@@ -1643,7 +1643,6 @@ private fun NoteEditorDialog(
 
     var focusRowId by remember { mutableStateOf<String?>(null) }
     var focusChecklistId by remember { mutableStateOf<String?>(null) }
-    var draftChecklistText by remember { mutableStateOf("") }
     var hasPersistedOnce by remember { mutableStateOf(initialNote.id > 0L) }
     var deletedOrExplicitlySaved by remember { mutableStateOf(false) }
 
@@ -1962,76 +1961,93 @@ private fun NoteEditorDialog(
                                                         .focusRequester(requester),
                                                 )
                                             }
-                                            Text(
-                                                text = "×",
-                                                color = TextMuted,
-                                                fontSize = 18.sp,
-                                                modifier = Modifier
-                                                    .clickable {
-                                                        val filtered = checklistItems.filterNot { it.id == item.id }
-                                                        checklistItems = filtered.ifEmpty { listOf(ChecklistNoteItem()) }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .clickable {
+                                                            val copyItem = ChecklistNoteItem(
+                                                                text = item.text,
+                                                                done = false,
+                                                            )
+                                                            val next = checklistItems.toMutableList()
+                                                            next.add(index + 1, copyItem)
+                                                            checklistItems = next
+                                                            focusChecklistId = copyItem.id
+                                                        }
+                                                        .padding(6.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Canvas(modifier = Modifier.size(13.dp)) {
+                                                        val s = Stroke(width = 1.4.dp.toPx())
+                                                        drawRoundRect(
+                                                            color = TextMuted,
+                                                            topLeft = Offset(size.width * 0.34f, size.height * 0.34f),
+                                                            size = androidx.compose.ui.geometry.Size(
+                                                                size.width * 0.56f,
+                                                                size.height * 0.56f,
+                                                            ),
+                                                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),
+                                                            style = s,
+                                                        )
+                                                        drawLine(
+                                                            color = TextMuted,
+                                                            start = Offset(size.width * 0.1f, size.height * 0.66f),
+                                                            end = Offset(size.width * 0.1f, size.height * 0.1f),
+                                                            strokeWidth = s.width,
+                                                            cap = StrokeCap.Round,
+                                                        )
+                                                        drawLine(
+                                                            color = TextMuted,
+                                                            start = Offset(size.width * 0.1f, size.height * 0.1f),
+                                                            end = Offset(size.width * 0.66f, size.height * 0.1f),
+                                                            strokeWidth = s.width,
+                                                            cap = StrokeCap.Round,
+                                                        )
                                                     }
-                                                    .padding(horizontal = 4.dp),
-                                            )
+                                                }
+                                                Text(
+                                                    text = "×",
+                                                    color = TextMuted,
+                                                    fontSize = 18.sp,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .clickable {
+                                                            val filtered = checklistItems.filterNot { it.id == item.id }
+                                                            checklistItems = filtered.ifEmpty { listOf(ChecklistNoteItem()) }
+                                                        }
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
 
-                                Row(
+                                Surface(
+                                    onClick = {
+                                        val added = ChecklistNoteItem()
+                                        checklistItems = checklistItems + added
+                                        focusChecklistId = added.id
+                                    },
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = SurfaceElevatedDark,
+                                    border = BorderStroke(1.dp, BorderSubtle),
                                 ) {
-                                    OutlinedTextField(
-                                        value = draftChecklistText,
-                                        onValueChange = {
-                                            draftChecklistText = sanitizeNoteInput(draftChecklistText, it, allowNewlines = false)
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 4,
-                                        placeholder = {
-                                            Text("Add checklist item...", color = TextMuted, fontSize = 13.sp)
-                                        },
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                        keyboardActions = KeyboardActions(
-                                            onDone = {
-                                                val trimmed = draftChecklistText.trim()
-                                                if (trimmed.isNotEmpty()) {
-                                                    checklistItems = checklistItems + ChecklistNoteItem(text = trimmed)
-                                                    draftChecklistText = ""
-                                                }
-                                            },
-                                        ),
-                                        shape = RoundedCornerShape(10.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedBorderColor = PrimarySky,
-                                            unfocusedBorderColor = BorderSubtle,
-                                            focusedContainerColor = SurfaceDark,
-                                            unfocusedContainerColor = SurfaceDark,
-                                            focusedTextColor = TextPrimary,
-                                            unfocusedTextColor = TextPrimary,
-                                            cursorColor = PrimarySky,
-                                        ),
-                                    )
-                                    Surface(
-                                        onClick = {
-                                            val added = ChecklistNoteItem(text = draftChecklistText.trim())
-                                            checklistItems = checklistItems + added
-                                            draftChecklistText = ""
-                                            if (added.text.isEmpty()) {
-                                                focusChecklistId = added.id
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = SurfaceElevatedDark,
-                                        border = BorderStroke(1.dp, BorderSubtle),
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 11.dp),
+                                        contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
                                             text = "+ Add",
                                             color = PrimarySky,
                                             fontSize = 13.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+                                            fontWeight = FontWeight.SemiBold,
                                         )
                                     }
                                 }

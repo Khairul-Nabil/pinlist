@@ -1142,7 +1142,6 @@ function NoteEditorModal({
     const raw = (initialNote.items || []) as SpecialNoteRow[];
     return raw.length > 0 ? raw : [{ id: makeId(), left: '', right: '', done: false }];
   });
-  const [draftChecklistText, setDraftChecklistText] = useState('');
   const [saving, setSaving] = useState(false);
 
   const checklistInputRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
@@ -1502,57 +1501,56 @@ function NoteEditorModal({
                     }
                   }}
                 />
-                <button
-                  type="button"
-                  className="icon-btn danger"
-                  onClick={() =>
-                    setChecklistItems((prev) => {
-                      const next = prev.filter((it) => it.id !== item.id);
-                      return next.length > 0 ? next : [{ id: makeId(), text: '', done: false }];
-                    })
-                  }
-                  aria-label="Remove item"
-                >
-                  ×
-                </button>
+                <div className="editor-checklist-actions">
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => {
+                      const copyItem: ChecklistNoteItem = {
+                        id: makeId(),
+                        text: item.text,
+                        done: false,
+                      };
+                      setChecklistItems((prev) => {
+                        const next = [...prev];
+                        next.splice(idx + 1, 0, copyItem);
+                        return next;
+                      });
+                      setPendingFocusId(copyItem.id);
+                    }}
+                    aria-label="Copy item below"
+                    title="Copy item below"
+                  >
+                    <CopyRowSvg />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn danger"
+                    onClick={() =>
+                      setChecklistItems((prev) => {
+                        const next = prev.filter((it) => it.id !== item.id);
+                        return next.length > 0 ? next : [{ id: makeId(), text: '', done: false }];
+                      })
+                    }
+                    aria-label="Remove item"
+                  >
+                    ×
+                  </button>
+                </div>
               </div>
             ))}
 
-            <form
-              className="composer"
-              style={{ marginTop: 6, marginBottom: 0, alignItems: 'flex-start' }}
-              onSubmit={(e) => {
-                e.preventDefault();
-                const trimmed = draftChecklistText.trim();
-                const created: ChecklistNoteItem = { id: makeId(), text: trimmed, done: false };
+            <button
+              type="button"
+              className="ledger-add-row-btn"
+              onClick={() => {
+                const created: ChecklistNoteItem = { id: makeId(), text: '', done: false };
                 setChecklistItems((prev) => [...prev, created]);
-                setDraftChecklistText('');
-                if (!trimmed) setPendingFocusId(created.id);
+                setPendingFocusId(created.id);
               }}
             >
-              <AutoGrowTextarea
-                placeholder="Add checklist item..."
-                value={draftChecklistText}
-                onChange={(e) => setDraftChecklistText(e.target.value.replace(/[\r\n]+/g, ' '))}
-                onPaste={(e) => applyCleanPaste(e, draftChecklistText, setDraftChecklistText, true)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    const trimmed = draftChecklistText.trim();
-                    if (trimmed) {
-                      setChecklistItems((prev) => [
-                        ...prev,
-                        { id: makeId(), text: trimmed, done: false },
-                      ]);
-                      setDraftChecklistText('');
-                    }
-                  }
-                }}
-              />
-              <button type="submit" className="add-btn">
-                + Add
-              </button>
-            </form>
+              + Add
+            </button>
           </div>
         )}
 

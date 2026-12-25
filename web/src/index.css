@@ -1184,6 +1184,13 @@ input {
   height: 24px;
 }
 
+.editor-checklist-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
 .editor-checklist-input {
   flex: 1;
   min-width: 0;
