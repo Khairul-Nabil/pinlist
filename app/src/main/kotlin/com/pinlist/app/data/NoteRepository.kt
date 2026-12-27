@@ -83,6 +83,10 @@ class NoteRepository(private val noteDao: NoteDao) {
 
     suspend fun getPendingSyncNotes(): List<NoteEntity> = noteDao.getPendingSyncNotes()
 
+    suspend fun updateVoiceClipPathsIfUnchanged(id: Long, itemsJson: String, expectedUpdatedAt: Long) {
+        noteDao.updateItemsJsonIfUnchanged(id, itemsJson, expectedUpdatedAt)
+    }
+
     suspend fun markNotesSyncedIfUnchanged(items: List<Pair<Long, Long>>) {
         items.forEach { (id, updatedAt) -> noteDao.markSyncedIfUnchanged(id, updatedAt) }
     }

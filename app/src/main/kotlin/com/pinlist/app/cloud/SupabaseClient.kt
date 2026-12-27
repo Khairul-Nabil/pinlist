@@ -9,11 +9,13 @@ import com.pinlist.app.data.TaskEntity
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -298,6 +300,76 @@ class SupabaseClient {
             if (!response.isSuccessful) {
                 val raw = response.body?.string().orEmpty()
                 throw SupabaseAuthException(response.code, "Delete notes failed: $raw")
+            }
+        }
+    }
+
+    fun uploadVoiceAudio(
+        accessToken: String,
+        storagePath: String,
+        file: File,
+        mimeType: String,
+    ) {
+        val cleanPath = storagePath.trimStart('/')
+        val request = Request.Builder()
+            .url("${SupabaseConfig.SUPABASE_URL}/storage/v1/object/voice-notes/$cleanPath")
+            .addHeader("apikey", SupabaseConfig.SUPABASE_ANON_KEY)
+            .addHeader("Authorization", "Bearer $accessToken")
+            .addHeader("x-upsert", "true")
+            .post(file.asRequestBody(mimeType.toMediaType()))
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                val raw = response.body?.string().orEmpty()
+                throw SupabaseAuthException(response.code, "Upload voice audio failed: $raw")
+            }
+        }
+    }
+
+    fun downloadVoiceAudio(
+        accessToken: String,
+        storagePath: String,
+        destFile: File,
+    ): Boolean {
+        val cleanPath = storagePath.trimStart('/')
+        val request = Request.Builder()
+            .url("${SupabaseConfig.SUPABASE_URL}/storage/v1/object/authenticated/voice-notes/$cleanPath")
+            .addHeader("apikey", SupabaseConfig.SUPABASE_ANON_KEY)
+            .addHeader("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return false
+            val body = response.body ?: return false
+            body.byteStream().use { input ->
+                destFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+            return destFile.exists() && destFile.length() > 0L
+        }
+    }
+
+    fun deleteVoiceObjects(accessToken: String, storagePaths: List<String>) {
+        val cleanPaths = storagePaths.map { it.trimStart('/') }.filter { it.isNotEmpty() }.distinct()
+        if (cleanPaths.isEmpty()) return
+        val bodyJson = JSONObject().apply {
+            put("prefixes", JSONArray(cleanPaths))
+        }
+        val request = Request.Builder()
+            .url("${SupabaseConfig.SUPABASE_URL}/storage/v1/object/voice-notes")
+            .addHeader("apikey", SupabaseConfig.SUPABASE_ANON_KEY)
+            .addHeader("Authorization", "Bearer $accessToken")
+            .delete(bodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            // Ignore missing storage objects cleanly on delete.
+            if (!response.isSuccessful && response.code != 404) {
+                val raw = response.body?.string().orEmpty()
+                throw SupabaseAuthException(response.code, "Delete voice audio failed: $raw")
             }
         }
     }

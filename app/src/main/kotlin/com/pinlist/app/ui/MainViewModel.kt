@@ -7,10 +7,13 @@ import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pinlist.app.PinListApp
+import com.pinlist.app.audio.VoicePlaybackState
+import com.pinlist.app.audio.VoiceRecordingState
 import com.pinlist.app.cloud.SyncState
 import com.pinlist.app.data.AuthSession
 import com.pinlist.app.data.NoteEntity
 import com.pinlist.app.data.TaskEntity
+import com.pinlist.app.data.VoiceClipItem
 import com.pinlist.app.notification.NotificationHelper
 import com.pinlist.app.update.UpdateInfo
 import com.pinlist.app.update.UpdateState
@@ -38,6 +41,8 @@ data class PinListUiState(
     val authSession: AuthSession? = null,
     val syncState: SyncState = SyncState.SignedOut,
     val updateState: UpdateState = UpdateState.Idle,
+    val voiceRecordingState: VoiceRecordingState = VoiceRecordingState(),
+    val voicePlaybackState: VoicePlaybackState = VoicePlaybackState(),
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -45,6 +50,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as PinListApp
     private val repository = app.repository
     private val noteRepository = app.noteRepository
+    private val voiceAudioManager = app.voiceAudioManager
     private val syncManager = app.syncManager
     private val appUpdater = app.appUpdater
     private val systemStatusFlow = MutableStateFlow(readSystemStatus())
@@ -71,10 +77,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         localAndAuthFlow,
         noteRepository.allNotesFlow,
         appUpdater.updateState,
-    ) { baseState, notes, updateState ->
+        voiceAudioManager.recordingState,
+        voiceAudioManager.playbackState,
+    ) { baseState, notes, updateState, recordingState, playbackState ->
         baseState.copy(
             notes = notes,
             updateState = updateState,
+            voiceRecordingState = recordingState,
+            voicePlaybackState = playbackState,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -293,6 +303,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 syncManager.requestSyncAsync()
             }
         }
+    }
+
+    fun startVoiceRecording(noteRemoteId: String): Boolean =
+        voiceAudioManager.startRecording(noteRemoteId).isSuccess
+
+    fun stopVoiceRecording(): VoiceClipItem? = voiceAudioManager.stopRecording()
+
+    fun cancelVoiceRecording() {
+        voiceAudioManager.cancelRecording()
+    }
+
+    fun togglePlayVoiceClip(clip: VoiceClipItem) {
+        voiceAudioManager.togglePlay(clip, syncManager::downloadVoiceClip)
+    }
+
+    fun deleteVoiceClips(clips: List<VoiceClipItem>) {
+        clips.forEach { voiceAudioManager.deleteLocalClipFile(it) }
+        syncManager.deleteVoiceStorageObjectsAsync(clips.map { it.storagePath })
     }
 
     private fun readSystemStatus(): SystemStatus {

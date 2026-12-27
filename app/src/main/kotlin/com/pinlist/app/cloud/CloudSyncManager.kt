@@ -2,9 +2,13 @@ package com.pinlist.app.cloud
 
 import android.content.Context
 import android.net.Uri
+import com.pinlist.app.audio.VoiceAudioManager
 import com.pinlist.app.data.AuthSession
+import com.pinlist.app.data.NoteItemsCodec
 import com.pinlist.app.data.NoteRepository
+import com.pinlist.app.data.NoteTypes
 import com.pinlist.app.data.TaskRepository
+import com.pinlist.app.data.VoiceClipItem
 import com.pinlist.app.notification.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +29,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 sealed interface SyncState {
     data object SignedOut : SyncState
@@ -38,6 +43,7 @@ class CloudSyncManager(
     private val repository: TaskRepository,
     private val noteRepository: NoteRepository,
     private val client: SupabaseClient = SupabaseClient(),
+    private val voiceAudioManager: VoiceAudioManager = VoiceAudioManager(appContext),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
@@ -191,12 +197,64 @@ class CloudSyncManager(
 
                 if (notesToDelete.isNotEmpty()) {
                     val deleteVersions = notesToDelete.map { it.id to it.updatedAt }
+                    val voiceStorageToDelete = notesToDelete
+                        .filter { it.noteType == NoteTypes.VOICE }
+                        .flatMap { NoteItemsCodec.parseVoiceClips(it.itemsJson) }
+                    if (voiceStorageToDelete.isNotEmpty()) {
+                        runCatching {
+                            client.deleteVoiceObjects(
+                                session.accessToken,
+                                voiceStorageToDelete.map { it.storagePath },
+                            )
+                        }
+                        voiceStorageToDelete.forEach { voiceAudioManager.deleteLocalClipFile(it) }
+                    }
                     client.deleteNotes(session.accessToken, notesToDelete.map { it.remoteId })
                     noteRepository.hardDeleteSyncedTombstonesIfUnchanged(deleteVersions)
                 }
                 if (notesToUpsert.isNotEmpty()) {
                     val upsertVersions = notesToUpsert.map { it.id to it.updatedAt }
-                    client.upsertNotes(session.accessToken, session.userId, notesToUpsert)
+                    val preparedNotes = notesToUpsert.map { note ->
+                        if (note.noteType != NoteTypes.VOICE) {
+                            note
+                        } else {
+                            val clips = NoteItemsCodec.parseVoiceClips(note.itemsJson)
+                            var anyUploaded = false
+                            val updatedClips = clips.map { clip ->
+                                if (clip.storagePath.isNotBlank()) {
+                                    clip
+                                } else {
+                                    val localFile = voiceAudioManager.localFileForClip(clip)
+                                    if (localFile.exists() && localFile.length() > 0L) {
+                                        val ext = VoiceAudioManager.extensionForClip(clip)
+                                        val storagePath = "${session.userId}/${note.remoteId}/${clip.id}.$ext"
+                                        client.uploadVoiceAudio(
+                                            accessToken = session.accessToken,
+                                            storagePath = storagePath,
+                                            file = localFile,
+                                            mimeType = clip.mimeType,
+                                        )
+                                        anyUploaded = true
+                                        clip.copy(storagePath = storagePath)
+                                    } else {
+                                        clip
+                                    }
+                                }
+                            }
+                            if (anyUploaded) {
+                                val newItemsJson = NoteItemsCodec.encodeVoiceClips(updatedClips)
+                                noteRepository.updateVoiceClipPathsIfUnchanged(
+                                    id = note.id,
+                                    itemsJson = newItemsJson,
+                                    expectedUpdatedAt = note.updatedAt,
+                                )
+                                note.copy(itemsJson = newItemsJson)
+                            } else {
+                                note
+                            }
+                        }
+                    }
+                    client.upsertNotes(session.accessToken, session.userId, preparedNotes)
                     noteRepository.markNotesSyncedIfUnchanged(upsertVersions)
                 }
 
@@ -222,6 +280,26 @@ class CloudSyncManager(
             } catch (ex: Exception) {
                 _syncState.value = SyncState.Error(ex.message ?: "Offline")
                 false
+            }
+        }
+    }
+
+    suspend fun downloadVoiceClip(clip: VoiceClipItem, destFile: File): Boolean =
+        withContext(Dispatchers.IO) {
+            if (clip.storagePath.isBlank()) return@withContext false
+            val session = ensureValidSession() ?: return@withContext false
+            runCatching {
+                client.downloadVoiceAudio(session.accessToken, clip.storagePath, destFile)
+            }.getOrDefault(false)
+        }
+
+    fun deleteVoiceStorageObjectsAsync(storagePaths: List<String>) {
+        val paths = storagePaths.filter { it.isNotBlank() }
+        if (paths.isEmpty()) return
+        scope.launch {
+            val session = ensureValidSession() ?: return@launch
+            runCatching {
+                client.deleteVoiceObjects(session.accessToken, paths)
             }
         }
     }

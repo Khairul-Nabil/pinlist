@@ -100,10 +100,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.pinlist.app.BuildConfig
 import com.pinlist.app.R
+import com.pinlist.app.audio.VoicePlaybackState
+import com.pinlist.app.audio.VoiceRecordingState
 import com.pinlist.app.cloud.SyncState
 import com.pinlist.app.data.AuthSession
 import com.pinlist.app.data.NoteEntity
 import com.pinlist.app.data.TaskEntity
+import com.pinlist.app.data.VoiceClipItem
 import com.pinlist.app.ui.theme.AmberContainer
 import com.pinlist.app.ui.theme.AmberWarning
 import com.pinlist.app.ui.theme.BackgroundDark
@@ -144,6 +147,11 @@ fun PinListScreen(
     onMoveNoteToBottom: (Long) -> Unit,
     onReorderNotes: (List<Long>) -> Unit,
     onDeleteNote: (Long, String) -> Unit,
+    onStartVoiceRecording: (String) -> Boolean,
+    onStopVoiceRecording: () -> VoiceClipItem?,
+    onCancelVoiceRecording: () -> Unit,
+    onTogglePlayVoiceClip: (VoiceClipItem) -> Unit,
+    onDeleteVoiceClips: (List<VoiceClipItem>) -> Unit,
     onTogglePinning: (Boolean) -> Unit,
     onSignInWithGitHub: () -> Unit,
     onSignOut: () -> Unit,
@@ -291,6 +299,13 @@ fun PinListScreen(
                 onMoveNoteToBottom = onMoveNoteToBottom,
                 onReorderNotes = onReorderNotes,
                 onDeleteNote = onDeleteNote,
+                voiceRecordingState = uiState.voiceRecordingState,
+                voicePlaybackState = uiState.voicePlaybackState,
+                onStartVoiceRecording = onStartVoiceRecording,
+                onStopVoiceRecording = onStopVoiceRecording,
+                onCancelVoiceRecording = onCancelVoiceRecording,
+                onTogglePlayVoiceClip = onTogglePlayVoiceClip,
+                onDeleteVoiceClips = onDeleteVoiceClips,
             )
         } else {
         LazyColumn(

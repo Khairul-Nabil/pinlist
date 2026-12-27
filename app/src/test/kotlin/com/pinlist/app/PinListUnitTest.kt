@@ -6,6 +6,7 @@ import com.pinlist.app.data.NoteItemsCodec
 import com.pinlist.app.data.NoteTypes
 import com.pinlist.app.data.SpecialNoteRow
 import com.pinlist.app.data.TaskEntity
+import com.pinlist.app.data.VoiceClipItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -27,8 +28,24 @@ class PinListUnitTest {
 
     @Test
     fun versionConfigMatchesReleaseTarget() {
-        assertEquals(26, BuildConfig.VERSION_CODE)
-        assertEquals("1.6.4", BuildConfig.VERSION_NAME)
+        assertEquals(27, BuildConfig.VERSION_CODE)
+        assertEquals("1.6.5", BuildConfig.VERSION_NAME)
+    }
+
+    @Test
+    fun voiceClipCodecRoundTripsLabelAndMetadata() {
+        val clips = listOf(
+            VoiceClipItem(
+                id = "v1",
+                label = "Ad hook idea",
+                storagePath = "uid/note/v1.m4a",
+                mimeType = "audio/mp4",
+                durationMs = 14_500L,
+            ),
+        )
+        val encoded = NoteItemsCodec.encodeVoiceClips(clips)
+        val decoded = NoteItemsCodec.parseVoiceClips(encoded)
+        assertEquals(clips, decoded)
     }
 
     @Test

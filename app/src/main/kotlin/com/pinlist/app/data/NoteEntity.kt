@@ -11,6 +11,7 @@ object NoteTypes {
     const val CHECKLIST = "checklist"
     const val NORMAL = "normal"
     const val SPECIAL = "special"
+    const val VOICE = "voice"
 }
 
 data class ChecklistNoteItem(
@@ -25,6 +26,14 @@ data class SpecialNoteRow(
     val right: String = "",
     val extras: List<String> = emptyList(),
     val done: Boolean = false,
+)
+
+data class VoiceClipItem(
+    val id: String = UUID.randomUUID().toString(),
+    val label: String = "",
+    val storagePath: String = "",
+    val mimeType: String = "audio/mp4",
+    val durationMs: Long = 0L,
 )
 
 @Entity(
@@ -136,5 +145,37 @@ object NoteItemsCodec {
     fun encodeExtraHeaders(headers: List<String>): String {
         if (headers.isEmpty()) return ""
         return JSONArray(headers).toString()
+    }
+
+    fun parseVoiceClips(json: String): List<VoiceClipItem> {
+        return runCatching {
+            val arr = JSONArray(json)
+            List(arr.length()) { idx ->
+                val obj = arr.getJSONObject(idx)
+                VoiceClipItem(
+                    id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
+                    label = obj.optString("label", ""),
+                    storagePath = obj.optString("storage_path", ""),
+                    mimeType = obj.optString("mime_type", "audio/mp4").ifBlank { "audio/mp4" },
+                    durationMs = obj.optLong("duration_ms", 0L).coerceAtLeast(0L),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun encodeVoiceClips(clips: List<VoiceClipItem>): String {
+        val arr = JSONArray()
+        for (clip in clips) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", clip.id)
+                    put("label", clip.label)
+                    put("storage_path", clip.storagePath)
+                    put("mime_type", clip.mimeType)
+                    put("duration_ms", clip.durationMs)
+                },
+            )
+        }
+        return arr.toString()
     }
 }

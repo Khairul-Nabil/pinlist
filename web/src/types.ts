@@ -8,7 +8,7 @@ export interface TaskRow {
   updated_at: string;
 }
 
-export type NoteType = 'checklist' | 'normal' | 'special';
+export type NoteType = 'checklist' | 'normal' | 'special' | 'voice';
 
 export interface ChecklistNoteItem {
   id: string;
@@ -24,13 +24,21 @@ export interface SpecialNoteRow {
   done: boolean;
 }
 
+export interface VoiceClipItem {
+  id: string;
+  label: string;
+  storage_path: string;
+  mime_type: string;
+  duration_ms: number;
+}
+
 export interface NoteRow {
   id: string;
   user_id: string;
   note_type: NoteType;
   title: string;
   body: string;
-  items: ChecklistNoteItem[] | SpecialNoteRow[];
+  items: ChecklistNoteItem[] | SpecialNoteRow[] | VoiceClipItem[];
   left_header: string;
   right_header: string;
   group_name?: string;

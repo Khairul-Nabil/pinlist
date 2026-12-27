@@ -1,6 +1,7 @@
 package com.pinlist.app
 
 import android.app.Application
+import com.pinlist.app.audio.VoiceAudioManager
 import com.pinlist.app.cloud.CloudSyncManager
 import com.pinlist.app.data.NoteRepository
 import com.pinlist.app.data.PinListDatabase
@@ -22,8 +23,12 @@ class PinListApp : Application() {
         NoteRepository(database.noteDao())
     }
 
+    val voiceAudioManager: VoiceAudioManager by lazy {
+        VoiceAudioManager(this)
+    }
+
     val syncManager: CloudSyncManager by lazy {
-        CloudSyncManager(this, repository, noteRepository)
+        CloudSyncManager(this, repository, noteRepository, voiceAudioManager = voiceAudioManager)
     }
 
     val appUpdater: AppUpdater by lazy {

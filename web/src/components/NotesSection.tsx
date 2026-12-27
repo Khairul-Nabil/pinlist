@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent, TextareaHTMLAttributes } from 'react';
-import type { ChecklistNoteItem, NoteRow, NoteType, SpecialNoteRow } from '../types';
+import { supabase } from '../lib/supabase';
+import type { ChecklistNoteItem, NoteRow, NoteType, SpecialNoteRow, VoiceClipItem } from '../types';
 
 const AutoGrowTextarea = forwardRef<
   HTMLTextAreaElement,
@@ -149,6 +150,58 @@ function CopyRowSvg() {
   );
 }
 
+function PlayIconSvg() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M8 5v14l11-7z" />
+    </svg>
+  );
+}
+
+function PauseIconSvg() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
+    </svg>
+  );
+}
+
+function formatVoiceDuration(ms: number): string {
+  const totalSec = Math.max(0, Math.floor((ms || 0) / 1000));
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  return `${min}:${String(sec).padStart(2, '0')}`;
+}
+
+function pickSupportedAudioMime(): string {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return 'audio/webm';
+  }
+  const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported(mime)) return mime;
+  }
+  return '';
+}
+
+function extForAudioMime(mime: string): string {
+  const m = mime.toLowerCase();
+  if (m.includes('mp4') || m.includes('m4a') || m.includes('aac')) return 'm4a';
+  if (m.includes('ogg')) return 'ogg';
+  if (m.includes('mpeg')) return 'mp3';
+  if (m.includes('wav')) return 'wav';
+  return 'webm';
+}
+
+interface VoicePlaybackSnapshot {
+  playingClipId: string | null;
+  loadingClipId: string | null;
+  isPlaying: boolean;
+  positionMs: number;
+  durationMs: number;
+  error: string | null;
+}
+
 interface NotesSectionProps {
   notes: NoteRow[];
   userId: string;
@@ -196,10 +249,21 @@ export function NotesSection({
   const [groupDraft, setGroupDraft] = useState('');
   const [renamingGroup, setRenamingGroup] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [voicePlayback, setVoicePlayback] = useState<VoicePlaybackSnapshot>({
+    playingClipId: null,
+    loadingClipId: null,
+    isPlaying: false,
+    positionMs: 0,
+    durationMs: 0,
+    error: null,
+  });
 
   const noteCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const prevTopsRef = useRef<Record<string, number>>({});
   const holdTimerRef = useRef<number | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const localBlobUrlsRef = useRef<Record<string, string>>({});
+  const signedUrlCacheRef = useRef<Record<string, { url: string; expiresAt: number }>>({});
   const dragStateRef = useRef<{
     active: boolean;
     id: string;
@@ -210,6 +274,199 @@ export function NotesSection({
   const suppressNextOpenRef = useRef(false);
   const notesRef = useRef<NoteRow[]>(notes);
   notesRef.current = notes;
+
+  const stopVoicePlayback = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.src = '';
+      audioRef.current = null;
+    }
+    setVoicePlayback({
+      playingClipId: null,
+      loadingClipId: null,
+      isPlaying: false,
+      positionMs: 0,
+      durationMs: 0,
+      error: null,
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.src = '';
+        audioRef.current = null;
+      }
+      for (const blobUrl of Object.values(localBlobUrlsRef.current)) {
+        URL.revokeObjectURL(blobUrl);
+      }
+      localBlobUrlsRef.current = {};
+    };
+  }, []);
+
+  const togglePlayVoiceClip = useCallback(async (clip: VoiceClipItem) => {
+    const existingAudio = audioRef.current;
+    if (voicePlayback.playingClipId === clip.id && existingAudio) {
+      if (!existingAudio.paused) {
+        existingAudio.pause();
+        setVoicePlayback((prev) => ({
+          ...prev,
+          isPlaying: false,
+          positionMs: Math.round(existingAudio.currentTime * 1000),
+        }));
+      } else {
+        try {
+          await existingAudio.play();
+          setVoicePlayback((prev) => ({ ...prev, isPlaying: true, error: null }));
+        } catch {
+          setVoicePlayback((prev) => ({ ...prev, isPlaying: false, error: 'Unable to play audio' }));
+        }
+      }
+      return;
+    }
+
+    stopVoicePlayback();
+    setVoicePlayback({
+      playingClipId: null,
+      loadingClipId: clip.id,
+      isPlaying: false,
+      positionMs: 0,
+      durationMs: clip.duration_ms || 0,
+      error: null,
+    });
+
+    let srcUrl = localBlobUrlsRef.current[clip.id] ?? '';
+    if (!srcUrl) {
+      if (!clip.storage_path) {
+        setVoicePlayback({
+          playingClipId: null,
+          loadingClipId: null,
+          isPlaying: false,
+          positionMs: 0,
+          durationMs: 0,
+          error: 'Uploading audio...',
+        });
+        return;
+      }
+      const cached = signedUrlCacheRef.current[clip.storage_path];
+      if (cached && cached.expiresAt > Date.now()) {
+        srcUrl = cached.url;
+      } else {
+        const { data, error } = await supabase.storage
+          .from('voice-notes')
+          .createSignedUrl(clip.storage_path, 3600);
+        if (error || !data?.signedUrl) {
+          setVoicePlayback({
+            playingClipId: null,
+            loadingClipId: null,
+            isPlaying: false,
+            positionMs: 0,
+            durationMs: 0,
+            error: 'Unable to load audio',
+          });
+          return;
+        }
+        srcUrl = data.signedUrl;
+        signedUrlCacheRef.current[clip.storage_path] = {
+          url: srcUrl,
+          expiresAt: Date.now() + 45 * 60 * 1000,
+        };
+      }
+    }
+
+    const audio = new Audio(srcUrl);
+    audioRef.current = audio;
+
+    audio.addEventListener('loadedmetadata', () => {
+      if (audioRef.current !== audio) return;
+      const metaMs = Number.isFinite(audio.duration) ? Math.round(audio.duration * 1000) : 0;
+      if (metaMs > 0) {
+        setVoicePlayback((prev) => ({
+          ...prev,
+          durationMs: Math.max(prev.durationMs, metaMs),
+        }));
+      }
+    });
+    audio.addEventListener('timeupdate', () => {
+      if (audioRef.current !== audio) return;
+      setVoicePlayback((prev) => ({
+        ...prev,
+        positionMs: Math.round(audio.currentTime * 1000),
+      }));
+    });
+    audio.addEventListener('ended', () => {
+      if (audioRef.current !== audio) return;
+      audioRef.current = null;
+      setVoicePlayback({
+        playingClipId: null,
+        loadingClipId: null,
+        isPlaying: false,
+        positionMs: 0,
+        durationMs: 0,
+        error: null,
+      });
+    });
+    audio.addEventListener('error', () => {
+      if (audioRef.current !== audio) return;
+      audioRef.current = null;
+      setVoicePlayback({
+        playingClipId: null,
+        loadingClipId: null,
+        isPlaying: false,
+        positionMs: 0,
+        durationMs: 0,
+        error: 'Playback error',
+      });
+    });
+
+    try {
+      await audio.play();
+      if (audioRef.current === audio) {
+        setVoicePlayback({
+          playingClipId: clip.id,
+          loadingClipId: null,
+          isPlaying: true,
+          positionMs: 0,
+          durationMs: clip.duration_ms || 0,
+          error: null,
+        });
+      }
+    } catch {
+      if (audioRef.current === audio) {
+        audioRef.current = null;
+      }
+      setVoicePlayback({
+        playingClipId: null,
+        loadingClipId: null,
+        isPlaying: false,
+        positionMs: 0,
+        durationMs: 0,
+        error: 'Unable to play audio',
+      });
+    }
+  }, [voicePlayback.playingClipId, stopVoicePlayback]);
+
+  const registerLocalClipBlob = useCallback((clipId: string, blob: Blob) => {
+    const prev = localBlobUrlsRef.current[clipId];
+    if (prev) URL.revokeObjectURL(prev);
+    localBlobUrlsRef.current[clipId] = URL.createObjectURL(blob);
+  }, []);
+
+  const cleanupDeletedClip = useCallback((clip: VoiceClipItem) => {
+    if (voicePlayback.playingClipId === clip.id || voicePlayback.loadingClipId === clip.id) {
+      stopVoicePlayback();
+    }
+    const localUrl = localBlobUrlsRef.current[clip.id];
+    if (localUrl) {
+      URL.revokeObjectURL(localUrl);
+      delete localBlobUrlsRef.current[clip.id];
+    }
+    if (clip.storage_path) {
+      delete signedUrlCacheRef.current[clip.storage_path];
+      void supabase.storage.from('voice-notes').remove([clip.storage_path]);
+    }
+  }, [voicePlayback.playingClipId, voicePlayback.loadingClipId, stopVoicePlayback]);
 
   useEffect(() => {
     if (openMenuNoteId === null && openGroupMenu === null) return;
@@ -340,7 +597,7 @@ export function NotesSection({
     if (isSearching || editingNote !== null || openMenuNoteId !== null) return;
     if (
       (e.target as HTMLElement).closest(
-        'button, input, textarea, .note-checklist-preview-row, .ledger-preview-row, .note-menu-anchor',
+        'button, input, textarea, .note-checklist-preview-row, .ledger-preview-row, .voice-preview-row, .note-menu-anchor',
       )
     ) {
       return;
@@ -768,6 +1025,54 @@ export function NotesSection({
             {note.body || 'Empty note'}
           </p>
         )}
+
+        {note.note_type === 'voice' && (() => {
+          const clips = (note.items || []) as VoiceClipItem[];
+          if (clips.length === 0) {
+            return <p className="note-body-preview muted">No recordings yet</p>;
+          }
+          return (
+            <div className="voice-preview-list">
+              {clips.slice(0, 4).map((clip) => {
+                const isCurrent = voicePlayback.playingClipId === clip.id;
+                const isPlaying = isCurrent && voicePlayback.isPlaying;
+                const isLoading = voicePlayback.loadingClipId === clip.id;
+                const totalMs = isCurrent && voicePlayback.durationMs > 0
+                  ? voicePlayback.durationMs
+                  : clip.duration_ms;
+                return (
+                  <div
+                    key={clip.id}
+                    className={`voice-preview-row ${isCurrent ? 'active' : ''}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void togglePlayVoiceClip(clip);
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className={`voice-play-btn ${isCurrent ? 'active' : ''}`}
+                      aria-label={isPlaying ? 'Pause voice clip' : 'Play voice clip'}
+                    >
+                      {isLoading ? '…' : isPlaying ? <PauseIconSvg /> : <PlayIconSvg />}
+                    </button>
+                    <span className={`voice-preview-label ${clip.label ? '' : 'muted'}`}>
+                      {clip.label || 'Voice clip'}
+                    </span>
+                    <span className={`voice-duration ${isCurrent ? 'active' : ''}`}>
+                      {isCurrent
+                        ? `${formatVoiceDuration(voicePlayback.positionMs)} / ${formatVoiceDuration(totalMs)}`
+                        : formatVoiceDuration(totalMs)}
+                    </span>
+                  </div>
+                );
+              })}
+              {clips.length > 4 && (
+                <span className="note-more-hint">+{clips.length - 4} more</span>
+              )}
+            </div>
+          );
+        })()}
       </div>
     );
   }
@@ -983,6 +1288,13 @@ export function NotesSection({
               >
                 <strong>Special Note (Column Style)</strong>
               </button>
+              <button
+                type="button"
+                className="chooser-option"
+                onClick={() => openNewNote('voice')}
+              >
+                <strong>Voice Note</strong>
+              </button>
             </div>
             <div className="modal-footer">
               <button
@@ -1121,6 +1433,11 @@ export function NotesSection({
         <NoteEditorModal
           initialNote={editingNote}
           isNew={isNewNote}
+          voicePlayback={voicePlayback}
+          onTogglePlayVoiceClip={togglePlayVoiceClip}
+          onStopVoicePlayback={stopVoicePlayback}
+          onRegisterLocalClipBlob={registerLocalClipBlob}
+          onCleanupDeletedClip={cleanupDeletedClip}
           onClose={() => setEditingNote(null)}
           onAutoSave={onSaveNote}
           onSave={async (updated) => {
@@ -1140,6 +1457,11 @@ export function NotesSection({
 interface NoteEditorModalProps {
   initialNote: NoteRow;
   isNew: boolean;
+  voicePlayback: VoicePlaybackSnapshot;
+  onTogglePlayVoiceClip: (clip: VoiceClipItem) => Promise<void>;
+  onStopVoicePlayback: () => void;
+  onRegisterLocalClipBlob: (clipId: string, blob: Blob) => void;
+  onCleanupDeletedClip: (clip: VoiceClipItem) => void;
   onClose: () => void;
   onAutoSave: (note: NoteRow) => Promise<void>;
   onSave: (note: NoteRow) => Promise<void>;
@@ -1149,6 +1471,11 @@ interface NoteEditorModalProps {
 function NoteEditorModal({
   initialNote,
   isNew,
+  voicePlayback,
+  onTogglePlayVoiceClip,
+  onStopVoicePlayback,
+  onRegisterLocalClipBlob,
+  onCleanupDeletedClip,
   onClose,
   onAutoSave,
   onSave,
@@ -1176,6 +1503,12 @@ function NoteEditorModal({
     const raw = (initialNote.items || []) as SpecialNoteRow[];
     return raw.length > 0 ? raw : [{ id: makeId(), left: '', right: '', done: false }];
   });
+  const [voiceClips, setVoiceClips] = useState<VoiceClipItem[]>(() =>
+    initialNote.note_type === 'voice' ? ((initialNote.items || []) as VoiceClipItem[]) : [],
+  );
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingElapsedMs, setRecordingElapsedMs] = useState(0);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const checklistInputRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
@@ -1184,6 +1517,32 @@ function NoteEditorModal({
   const [hasPersistedOnce, setHasPersistedOnce] = useState(!isNew);
   const skipAutoSaveRef = useRef(false);
   const isFirstRenderRef = useRef(true);
+  const mountedRef = useRef(true);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const recordStartedAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (recordTimerRef.current !== null) {
+        window.clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore
+        }
+      }
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!pendingFocusId) return;
@@ -1227,7 +1586,12 @@ function NoteEditorModal({
                   arr.length === 1 ||
                   idx === 0,
               )
-          : [];
+          : initialNote.note_type === 'voice'
+            ? voiceClips.map((clip) => ({
+                ...clip,
+                label: sanitizePastedText(clip.label, true),
+              }))
+            : [];
 
     return {
       ...initialNote,
@@ -1248,6 +1612,7 @@ function NoteEditorModal({
     body,
     checklistItems,
     specialRows,
+    voiceClips,
     leftHeader,
     rightHeader,
     extraHeaders,
@@ -1268,6 +1633,9 @@ function NoteEditorModal({
             (r.extras?.some((c) => c !== '') ?? false) ||
             r.done,
         );
+      }
+      if (note.note_type === 'voice') {
+        return (note.items as VoiceClipItem[]).length > 0;
       }
       return false;
     },
@@ -1295,7 +1663,17 @@ function NoteEditorModal({
       flushRef.current();
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [title, body, isPinned, leftHeader, rightHeader, extraHeaders, checklistItems, specialRows]);
+  }, [
+    title,
+    body,
+    isPinned,
+    leftHeader,
+    rightHeader,
+    extraHeaders,
+    checklistItems,
+    specialRows,
+    voiceClips,
+  ]);
 
   useEffect(() => {
     function handlePageHideOrUnload() {
@@ -1335,7 +1713,131 @@ function NoteEditorModal({
     }
   }
 
+  async function startVoiceRecording() {
+    setVoiceError(null);
+    onStopVoicePlayback();
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setVoiceError('Microphone recording not supported in this browser');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const chosenMime = pickSupportedAudioMime();
+      const recorder = chosenMime
+        ? new MediaRecorder(stream, { mimeType: chosenMime })
+        : new MediaRecorder(stream);
+
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      recordChunksRef.current = [];
+      recordStartedAtRef.current = Date.now();
+      setRecordingElapsedMs(0);
+      setIsRecording(true);
+
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordingElapsedMs(Math.max(0, Date.now() - recordStartedAtRef.current));
+      }, 120);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          recordChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        if (recordTimerRef.current !== null) {
+          window.clearInterval(recordTimerRef.current);
+          recordTimerRef.current = null;
+        }
+        stream.getTracks().forEach((t) => t.stop());
+        if (mediaStreamRef.current === stream) {
+          mediaStreamRef.current = null;
+        }
+        mediaRecorderRef.current = null;
+
+        const elapsedMs = Math.max(300, Date.now() - recordStartedAtRef.current);
+        const actualMime = recorder.mimeType || chosenMime || 'audio/webm';
+        const blob = new Blob(recordChunksRef.current, { type: actualMime });
+        recordChunksRef.current = [];
+
+        if (mountedRef.current) {
+          setIsRecording(false);
+          setRecordingElapsedMs(0);
+        }
+
+        if (blob.size === 0) return;
+
+        const clipId = makeId();
+        const ext = extForAudioMime(actualMime);
+        const storagePath = `${initialNote.user_id}/${initialNote.id}/${clipId}.${ext}`;
+        onRegisterLocalClipBlob(clipId, blob);
+
+        const createdClip: VoiceClipItem = {
+          id: clipId,
+          label: '',
+          storage_path: '',
+          mime_type: actualMime,
+          duration_ms: elapsedMs,
+        };
+
+        if (mountedRef.current) {
+          setVoiceClips((prev) => [...prev, createdClip]);
+        }
+
+        void (async () => {
+          const { error } = await supabase.storage
+            .from('voice-notes')
+            .upload(storagePath, blob, { contentType: actualMime, upsert: true });
+          if (error) {
+            if (mountedRef.current) {
+              setVoiceError(error.message);
+            }
+            return;
+          }
+          if (mountedRef.current) {
+            setVoiceClips((prev) =>
+              prev.map((c) => (c.id === clipId ? { ...c, storage_path: storagePath } : c)),
+            );
+          } else {
+            const noteWithPath = buildUpdatedNote();
+            const currentClips = (noteWithPath.items as VoiceClipItem[]).some((c) => c.id === clipId)
+              ? (noteWithPath.items as VoiceClipItem[]).map((c) =>
+                  c.id === clipId ? { ...c, storage_path: storagePath } : c,
+                )
+              : [...(noteWithPath.items as VoiceClipItem[]), { ...createdClip, storage_path: storagePath }];
+            await onAutoSave({
+              ...noteWithPath,
+              items: currentClips,
+              updated_at: new Date().toISOString(),
+            });
+          }
+        })();
+      };
+
+      recorder.start(250);
+    } catch {
+      setIsRecording(false);
+      setVoiceError('Microphone access denied or unavailable');
+    }
+  }
+
+  function stopVoiceRecording() {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {
+        setIsRecording(false);
+      }
+    } else {
+      setIsRecording(false);
+    }
+  }
+
   function handleDismiss() {
+    if (isRecording) {
+      stopVoiceRecording();
+    }
     flushRef.current();
     skipAutoSaveRef.current = true;
     onClose();
@@ -1459,7 +1961,7 @@ function NoteEditorModal({
 
         <AutoGrowTextarea
           className="editor-title-input"
-          placeholder="Title"
+          placeholder={initialNote.note_type === 'voice' ? 'Label' : 'Title'}
           value={title}
           onChange={(e) => setTitle(e.target.value.replace(/[\r\n]+/g, ' '))}
           onPaste={(e) => applyCleanPaste(e, title, setTitle, true)}
@@ -1791,6 +2293,101 @@ function NoteEditorModal({
             </div>
           );
         })()}
+
+        {initialNote.note_type === 'voice' && (
+          <div className="editor-voice">
+            {voiceClips.map((clip) => {
+              const isCurrent = voicePlayback.playingClipId === clip.id;
+              const isPlaying = isCurrent && voicePlayback.isPlaying;
+              const isLoading = voicePlayback.loadingClipId === clip.id;
+              const totalMs = isCurrent && voicePlayback.durationMs > 0
+                ? voicePlayback.durationMs
+                : clip.duration_ms;
+              const pct = isCurrent && totalMs > 0
+                ? Math.min(100, Math.max(0, (voicePlayback.positionMs / totalMs) * 100))
+                : 0;
+              return (
+                <div key={clip.id} className={`voice-clip-card ${isCurrent ? 'active' : ''}`}>
+                  <div className="voice-clip-row">
+                    <button
+                      type="button"
+                      className={`voice-play-btn large ${isCurrent ? 'active' : ''}`}
+                      onClick={() => void onTogglePlayVoiceClip(clip)}
+                      aria-label={isPlaying ? 'Pause clip' : 'Play clip'}
+                    >
+                      {isLoading ? '…' : isPlaying ? <PauseIconSvg /> : <PlayIconSvg />}
+                    </button>
+                    <input
+                      type="text"
+                      className="voice-clip-label-input"
+                      placeholder="Clip label..."
+                      value={clip.label}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setVoiceClips((prev) =>
+                          prev.map((c) => (c.id === clip.id ? { ...c, label: val } : c)),
+                        );
+                      }}
+                      onPaste={(e) =>
+                        applyCleanPaste(
+                          e,
+                          clip.label,
+                          (next) =>
+                            setVoiceClips((prev) =>
+                              prev.map((c) => (c.id === clip.id ? { ...c, label: next } : c)),
+                            ),
+                          true,
+                        )
+                      }
+                    />
+                    <span className={`voice-duration ${isCurrent ? 'active' : ''}`}>
+                      {isCurrent
+                        ? `${formatVoiceDuration(voicePlayback.positionMs)} / ${formatVoiceDuration(totalMs)}`
+                        : formatVoiceDuration(totalMs)}
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-btn danger"
+                      onClick={() => {
+                        onCleanupDeletedClip(clip);
+                        setVoiceClips((prev) => prev.filter((c) => c.id !== clip.id));
+                      }}
+                      aria-label="Remove clip"
+                    >
+                      ×
+                    </button>
+                  </div>
+                  {isCurrent && (
+                    <div className="voice-progress-track">
+                      <div className="voice-progress-fill" style={{ width: `${pct}%` }} />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            <button
+              type="button"
+              className={`voice-record-btn ${isRecording ? 'recording' : ''}`}
+              onClick={() => {
+                if (isRecording) {
+                  stopVoiceRecording();
+                } else {
+                  void startVoiceRecording();
+                }
+              }}
+            >
+              <span className={`voice-record-dot ${isRecording ? 'recording' : ''}`} />
+              <span>
+                {isRecording ? `Stop (${formatVoiceDuration(recordingElapsedMs)})` : 'Record'}
+              </span>
+            </button>
+
+            {(voiceError || voicePlayback.error) && (
+              <p className="voice-error-text">{voiceError || voicePlayback.error}</p>
+            )}
+          </div>
+        )}
         </div>
       </div>
     </div>

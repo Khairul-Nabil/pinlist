@@ -1,7 +1,11 @@
 package com.pinlist.app.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -77,8 +81,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -86,6 +93,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -100,12 +108,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import com.pinlist.app.R
+import com.pinlist.app.audio.VoicePlaybackState
+import com.pinlist.app.audio.VoiceRecordingState
 import com.pinlist.app.data.ChecklistNoteItem
 import com.pinlist.app.data.NoteEntity
 import com.pinlist.app.data.NoteItemsCodec
 import com.pinlist.app.data.NoteTypes
 import com.pinlist.app.data.SpecialNoteRow
+import com.pinlist.app.data.VoiceClipItem
 import com.pinlist.app.ui.theme.BackgroundDark
 import com.pinlist.app.ui.theme.BorderSubtle
 import com.pinlist.app.ui.theme.EmeraldDone
@@ -135,6 +147,13 @@ fun NotesTabContent(
     onMoveNoteToBottom: (Long) -> Unit,
     onReorderNotes: (List<Long>) -> Unit,
     onDeleteNote: (Long, String) -> Unit,
+    voiceRecordingState: VoiceRecordingState,
+    voicePlaybackState: VoicePlaybackState,
+    onStartVoiceRecording: (String) -> Boolean,
+    onStopVoiceRecording: () -> VoiceClipItem?,
+    onCancelVoiceRecording: () -> Unit,
+    onTogglePlayVoiceClip: (VoiceClipItem) -> Unit,
+    onDeleteVoiceClips: (List<VoiceClipItem>) -> Unit,
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
@@ -281,6 +300,13 @@ fun NotesTabContent(
     editingNote?.let { target ->
         NoteEditorDialog(
             initialNote = target,
+            voiceRecordingState = voiceRecordingState,
+            voicePlaybackState = voicePlaybackState,
+            onStartVoiceRecording = onStartVoiceRecording,
+            onStopVoiceRecording = onStopVoiceRecording,
+            onCancelVoiceRecording = onCancelVoiceRecording,
+            onTogglePlayVoiceClip = onTogglePlayVoiceClip,
+            onDeleteVoiceClips = onDeleteVoiceClips,
             onAutoSave = { updated -> onSaveNote(updated) },
             onDismiss = { editingNote = null },
             onSave = { updated ->
@@ -454,6 +480,8 @@ fun NotesTabContent(
                     coroutineScope = coroutineScope,
                     haptics = haptics,
                     view = view,
+                    voicePlaybackState = voicePlaybackState,
+                    onTogglePlayVoiceClip = onTogglePlayVoiceClip,
                     getLatestNotes = { latestNotes },
                     getDragNotes = { dragNotes },
                     onSetDragNotes = { dragNotes = it },
@@ -568,6 +596,8 @@ private fun LazyListScope.noteBucketItems(
     coroutineScope: CoroutineScope,
     haptics: HapticFeedback,
     view: View,
+    voicePlaybackState: VoicePlaybackState,
+    onTogglePlayVoiceClip: (VoiceClipItem) -> Unit,
     getLatestNotes: () -> List<NoteEntity>,
     getDragNotes: () -> List<NoteEntity>?,
     onSetDragNotes: (List<NoteEntity>?) -> Unit,
@@ -708,6 +738,8 @@ private fun LazyListScope.noteBucketItems(
             shadowElevation = elevation,
             canMoveUp = canMoveUp,
             canMoveDown = canMoveDown,
+            voicePlaybackState = voicePlaybackState,
+            onTogglePlayVoiceClip = onTogglePlayVoiceClip,
             onClick = { onEdit(note) },
             onTogglePinned = { onTogglePinned(note.id) },
             onRequestGroup = { onRequestGroup(note) },
@@ -857,6 +889,10 @@ private fun NoteTypeChooserDialog(
                 NoteTypeOptionCard(
                     title = "Special Note (Column Style)",
                     onClick = { onSelect(NoteTypes.SPECIAL) },
+                )
+                NoteTypeOptionCard(
+                    title = "Voice Note",
+                    onClick = { onSelect(NoteTypes.VOICE) },
                 )
             }
         },
@@ -1059,6 +1095,8 @@ private fun NoteCard(
     shadowElevation: Dp = 0.dp,
     canMoveUp: Boolean = false,
     canMoveDown: Boolean = false,
+    voicePlaybackState: VoicePlaybackState = VoicePlaybackState(),
+    onTogglePlayVoiceClip: (VoiceClipItem) -> Unit = {},
     onClick: () -> Unit,
     onTogglePinned: () -> Unit,
     onRequestGroup: () -> Unit,
@@ -1399,6 +1437,67 @@ private fun NoteCard(
                     }
                 }
 
+                NoteTypes.VOICE -> {
+                    val clips = remember(note.itemsJson) { NoteItemsCodec.parseVoiceClips(note.itemsJson) }
+                    val visible = clips.take(4)
+                    if (visible.isEmpty()) {
+                        Text("No recordings yet", color = TextMuted, fontSize = 13.sp)
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            visible.forEach { clip ->
+                                val isCurrent = voicePlaybackState.playingClipId == clip.id
+                                val isPlaying = isCurrent && voicePlaybackState.isPlaying
+                                val isLoading = voicePlaybackState.loadingClipId == clip.id
+                                val totalMs = if (isCurrent && voicePlaybackState.durationMs > 0L) {
+                                    voicePlaybackState.durationMs
+                                } else {
+                                    clip.durationMs
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(SurfaceElevatedDark.copy(alpha = 0.55f))
+                                        .clickable { onTogglePlayVoiceClip(clip) }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                ) {
+                                    VoicePlayPauseBadge(
+                                        isPlaying = isPlaying,
+                                        isLoading = isLoading,
+                                        isActive = isCurrent,
+                                    )
+                                    Text(
+                                        text = clip.label.ifBlank { "Voice clip" },
+                                        color = if (clip.label.isBlank()) TextSecondary else TextPrimary,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = if (isCurrent) {
+                                            "${formatVoiceDuration(voicePlaybackState.positionMs)} / ${formatVoiceDuration(totalMs)}"
+                                        } else {
+                                            formatVoiceDuration(totalMs)
+                                        },
+                                        color = if (isCurrent) PrimarySky else TextMuted,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                            if (clips.size > 4) {
+                                Text(
+                                    text = "+${clips.size - 4} more",
+                                    color = TextMuted,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+
                 else -> {
                     Text(
                         text = note.body.ifBlank { "Empty note" },
@@ -1442,13 +1541,88 @@ private fun NoteMiniCheckbox(checked: Boolean, onClick: (() -> Unit)? = null) {
 }
 
 @Composable
+private fun VoicePlayPauseBadge(
+    isPlaying: Boolean,
+    isLoading: Boolean,
+    isActive: Boolean,
+    size: Dp = 26.dp,
+    onClick: (() -> Unit)? = null,
+) {
+    val modifier = Modifier
+        .size(size)
+        .clip(RoundedCornerShape(8.dp))
+        .background(if (isActive || isPlaying) PrimaryContainerDark else SurfaceDark)
+        .border(
+            width = 1.dp,
+            color = if (isActive || isPlaying) PrimarySky.copy(alpha = 0.65f) else BorderSubtle,
+            shape = RoundedCornerShape(8.dp),
+        )
+        .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        if (isLoading) {
+            Text(
+                text = "…",
+                color = PrimarySky,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        } else {
+            val iconColor = if (isActive || isPlaying) PrimarySky else TextPrimary
+            Canvas(modifier = Modifier.size(11.dp)) {
+                if (isPlaying) {
+                    val barW = size.toPx() * 0f + this.size.width * 0.28f
+                    val barH = this.size.height * 0.78f
+                    val topY = (this.size.height - barH) / 2f
+                    drawRoundRect(
+                        color = iconColor,
+                        topLeft = Offset(this.size.width * 0.14f, topY),
+                        size = Size(barW, barH),
+                        cornerRadius = CornerRadius(1.5.dp.toPx()),
+                    )
+                    drawRoundRect(
+                        color = iconColor,
+                        topLeft = Offset(this.size.width * 0.58f, topY),
+                        size = Size(barW, barH),
+                        cornerRadius = CornerRadius(1.5.dp.toPx()),
+                    )
+                } else {
+                    val path = Path().apply {
+                        moveTo(this@Canvas.size.width * 0.2f, this@Canvas.size.height * 0.1f)
+                        lineTo(this@Canvas.size.width * 0.9f, this@Canvas.size.height * 0.5f)
+                        lineTo(this@Canvas.size.width * 0.2f, this@Canvas.size.height * 0.9f)
+                        close()
+                    }
+                    drawPath(path = path, color = iconColor)
+                }
+            }
+        }
+    }
+}
+
+private fun formatVoiceDuration(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    return "$min:${sec.toString().padStart(2, '0')}"
+}
+
+@Composable
 private fun NoteEditorDialog(
     initialNote: NoteEntity,
+    voiceRecordingState: VoiceRecordingState,
+    voicePlaybackState: VoicePlaybackState,
+    onStartVoiceRecording: (String) -> Boolean,
+    onStopVoiceRecording: () -> VoiceClipItem?,
+    onCancelVoiceRecording: () -> Unit,
+    onTogglePlayVoiceClip: (VoiceClipItem) -> Unit,
+    onDeleteVoiceClips: (List<VoiceClipItem>) -> Unit,
     onAutoSave: (NoteEntity) -> Unit,
     onDismiss: () -> Unit,
     onSave: (NoteEntity) -> Unit,
     onDelete: (() -> Unit)?,
 ) {
+    val context = LocalContext.current
     var title by remember { mutableStateOf(initialNote.title) }
     var body by remember { mutableStateOf(initialNote.body) }
     var isPinned by remember { mutableStateOf(initialNote.isPinned) }
@@ -1475,11 +1649,46 @@ private fun NoteEditorDialog(
                 .ifEmpty { listOf(SpecialNoteRow()) },
         )
     }
+    var voiceClips by remember {
+        mutableStateOf(
+            if (initialNote.noteType == NoteTypes.VOICE) {
+                NoteItemsCodec.parseVoiceClips(initialNote.itemsJson)
+            } else {
+                emptyList()
+            },
+        )
+    }
+    var voicePermissionDenied by remember { mutableStateOf(false) }
 
     var focusRowId by remember { mutableStateOf<String?>(null) }
     var focusChecklistId by remember { mutableStateOf<String?>(null) }
     var hasPersistedOnce by remember { mutableStateOf(initialNote.id > 0L) }
     var deletedOrExplicitlySaved by remember { mutableStateOf(false) }
+
+    val isRecordingThisNote = voiceRecordingState.isRecording &&
+        voiceRecordingState.targetNoteRemoteId == initialNote.remoteId
+
+    val recordPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            voicePermissionDenied = false
+            onStartVoiceRecording(initialNote.remoteId)
+        } else {
+            voicePermissionDenied = true
+        }
+    }
+
+    fun stopActiveRecordingIntoList() {
+        if (voiceRecordingState.isRecording &&
+            voiceRecordingState.targetNoteRemoteId == initialNote.remoteId
+        ) {
+            val captured = onStopVoiceRecording()
+            if (captured != null) {
+                voiceClips = voiceClips + captured
+            }
+        }
+    }
 
     fun buildUpdatedNote(): NoteEntity {
         val cleanedExtraHeaders = if (initialNote.noteType == NoteTypes.SPECIAL) {
@@ -1516,6 +1725,12 @@ private fun NoteEditorDialog(
                     }
                 NoteItemsCodec.encodeSpecialRows(cleanedSpecial)
             }
+            NoteTypes.VOICE -> {
+                val cleanedClips = voiceClips.map { clip ->
+                    clip.copy(label = cleanOnSave(clip.label, singleLine = true))
+                }
+                NoteItemsCodec.encodeVoiceClips(cleanedClips)
+            }
             else -> "[]"
         }
         return initialNote.copy(
@@ -1539,6 +1754,7 @@ private fun NoteEditorDialog(
                 .any { it.text.isNotBlank() || it.done }
             NoteTypes.SPECIAL -> NoteItemsCodec.parseSpecialRows(note.itemsJson)
                 .any { it.left.isNotBlank() || it.right.isNotBlank() || it.extras.any { c -> c.isNotBlank() } || it.done }
+            NoteTypes.VOICE -> NoteItemsCodec.parseVoiceClips(note.itemsJson).isNotEmpty()
             else -> false
         }
     }
@@ -1565,6 +1781,7 @@ private fun NoteEditorDialog(
         extraHeaders,
         checklistItems,
         specialRows,
+        voiceClips,
     ) {
         delay(400L)
         latestFlush()
@@ -1579,12 +1796,18 @@ private fun NoteEditorDialog(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            if (voiceRecordingState.isRecording &&
+                voiceRecordingState.targetNoteRemoteId == initialNote.remoteId
+            ) {
+                onCancelVoiceRecording()
+            }
             latestFlush()
         }
     }
 
     Dialog(
         onDismissRequest = {
+            stopActiveRecordingIntoList()
             flushIfNeeded()
             deletedOrExplicitlySaved = true
             onDismiss()
@@ -1609,6 +1832,7 @@ private fun NoteEditorDialog(
                 ) {
                     TextButton(
                         onClick = {
+                            stopActiveRecordingIntoList()
                             flushIfNeeded()
                             deletedOrExplicitlySaved = true
                             onDismiss()
@@ -1631,6 +1855,7 @@ private fun NoteEditorDialog(
                     if (onDelete != null && hasPersistedOnce) {
                         TextButton(
                             onClick = {
+                                if (isRecordingThisNote) onCancelVoiceRecording()
                                 deletedOrExplicitlySaved = true
                                 onDelete()
                             },
@@ -1641,6 +1866,7 @@ private fun NoteEditorDialog(
                     }
                     Surface(
                         onClick = {
+                            stopActiveRecordingIntoList()
                             deletedOrExplicitlySaved = true
                             onSave(buildUpdatedNote())
                         },
@@ -1666,11 +1892,11 @@ private fun NoteEditorDialog(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    // Title input
+                    // Title / Label input
                     Box(modifier = Modifier.fillMaxWidth()) {
                         if (title.isEmpty()) {
                             Text(
-                                text = "Title",
+                                text = if (initialNote.noteType == NoteTypes.VOICE) "Label" else "Title",
                                 color = TextMuted,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -1933,6 +2159,189 @@ private fun NoteEditorDialog(
                                     focusRowId = copyRow.id
                                 },
                             )
+                        }
+
+                        NoteTypes.VOICE -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                voiceClips.forEach { clip ->
+                                    val isCurrent = voicePlaybackState.playingClipId == clip.id
+                                    val isPlaying = isCurrent && voicePlaybackState.isPlaying
+                                    val isLoading = voicePlaybackState.loadingClipId == clip.id
+                                    val totalMs = if (isCurrent && voicePlaybackState.durationMs > 0L) {
+                                        voicePlaybackState.durationMs
+                                    } else {
+                                        clip.durationMs
+                                    }
+                                    val progressFraction = if (isCurrent && totalMs > 0L) {
+                                        (voicePlaybackState.positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+                                    } else {
+                                        0f
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = SurfaceDark,
+                                        border = BorderStroke(
+                                            width = 1.dp,
+                                            color = if (isCurrent) PrimarySky.copy(alpha = 0.55f) else BorderSubtle,
+                                        ),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                VoicePlayPauseBadge(
+                                                    isPlaying = isPlaying,
+                                                    isLoading = isLoading,
+                                                    isActive = isCurrent,
+                                                    size = 32.dp,
+                                                    onClick = { onTogglePlayVoiceClip(clip) },
+                                                )
+                                                Box(modifier = Modifier.weight(1f)) {
+                                                    if (clip.label.isEmpty()) {
+                                                        Text("Clip label...", color = TextMuted, fontSize = 14.sp)
+                                                    }
+                                                    BasicTextField(
+                                                        value = clip.label,
+                                                        onValueChange = { updated ->
+                                                            val clean = sanitizeNoteInput(
+                                                                clip.label,
+                                                                updated,
+                                                                allowNewlines = false,
+                                                            )
+                                                            voiceClips = voiceClips.map {
+                                                                if (it.id == clip.id) it.copy(label = clean) else it
+                                                            }
+                                                        },
+                                                        singleLine = true,
+                                                        textStyle = TextStyle(
+                                                            color = TextPrimary,
+                                                            fontSize = 14.sp,
+                                                        ),
+                                                        cursorBrush = SolidColor(PrimarySky),
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                    )
+                                                }
+                                                Text(
+                                                    text = if (isCurrent) {
+                                                        "${formatVoiceDuration(voicePlaybackState.positionMs)} / ${formatVoiceDuration(totalMs)}"
+                                                    } else {
+                                                        formatVoiceDuration(totalMs)
+                                                    },
+                                                    color = if (isCurrent) PrimarySky else TextMuted,
+                                                    fontSize = 12.sp,
+                                                )
+                                                Text(
+                                                    text = "×",
+                                                    color = TextMuted,
+                                                    fontSize = 18.sp,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .clickable {
+                                                            onDeleteVoiceClips(listOf(clip))
+                                                            voiceClips = voiceClips.filterNot { it.id == clip.id }
+                                                        }
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                            if (isCurrent) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(3.dp)
+                                                        .clip(RoundedCornerShape(2.dp))
+                                                        .background(SurfaceElevatedDark),
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth(progressFraction)
+                                                            .fillMaxHeight()
+                                                            .background(PrimarySky),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Surface(
+                                    onClick = {
+                                        if (isRecordingThisNote) {
+                                            stopActiveRecordingIntoList()
+                                        } else {
+                                            val granted = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.RECORD_AUDIO,
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (granted) {
+                                                voicePermissionDenied = false
+                                                onStartVoiceRecording(initialNote.remoteId)
+                                            } else {
+                                                recordPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isRecordingThisNote) ErrorCoral.copy(alpha = 0.14f) else SurfaceElevatedDark,
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (isRecordingThisNote) ErrorCoral.copy(alpha = 0.65f) else BorderSubtle,
+                                    ),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Canvas(modifier = Modifier.size(10.dp)) {
+                                            if (isRecordingThisNote) {
+                                                drawRoundRect(
+                                                    color = ErrorCoral,
+                                                    cornerRadius = CornerRadius(2.dp.toPx()),
+                                                )
+                                            } else {
+                                                drawCircle(color = ErrorCoral)
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (isRecordingThisNote) {
+                                                "Stop (${formatVoiceDuration(voiceRecordingState.elapsedMs)})"
+                                            } else {
+                                                "Record"
+                                            },
+                                            color = if (isRecordingThisNote) ErrorCoral else PrimarySky,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+
+                                if (voicePermissionDenied) {
+                                    Text(
+                                        text = "Microphone permission required to record",
+                                        color = ErrorCoral,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                                voicePlaybackState.errorMessage?.let { err ->
+                                    Text(
+                                        text = err,
+                                        color = ErrorCoral,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

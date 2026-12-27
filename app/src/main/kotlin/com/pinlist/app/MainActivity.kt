@@ -127,6 +127,11 @@ class MainActivity : ComponentActivity() {
                     onMoveNoteToBottom = viewModel::moveNoteToBottom,
                     onReorderNotes = viewModel::reorderNotes,
                     onDeleteNote = viewModel::deleteNote,
+                    onStartVoiceRecording = viewModel::startVoiceRecording,
+                    onStopVoiceRecording = viewModel::stopVoiceRecording,
+                    onCancelVoiceRecording = viewModel::cancelVoiceRecording,
+                    onTogglePlayVoiceClip = viewModel::togglePlayVoiceClip,
+                    onDeleteVoiceClips = viewModel::deleteVoiceClips,
                     onTogglePinning = viewModel::setPinningEnabled,
                     onSignInWithGitHub = {
                         coroutineScope.launch {

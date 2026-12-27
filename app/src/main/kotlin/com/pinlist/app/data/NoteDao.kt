@@ -55,6 +55,9 @@ interface NoteDao {
     @Query("SELECT * FROM notes WHERE pendingSync = 0 AND isDeleted = 0")
     suspend fun getAllSyncedNonPending(): List<NoteEntity>
 
+    @Query("UPDATE notes SET itemsJson = :itemsJson WHERE id = :id AND updatedAt = :expectedUpdatedAt")
+    suspend fun updateItemsJsonIfUnchanged(id: Long, itemsJson: String, expectedUpdatedAt: Long)
+
     @Query("UPDATE notes SET pendingSync = 0 WHERE id = :id AND updatedAt = :expectedUpdatedAt")
     suspend fun markSyncedIfUnchanged(id: Long, expectedUpdatedAt: Long)
 

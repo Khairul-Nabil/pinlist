@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
-import type { NoteRow, TaskRow } from './types';
+import type { NoteRow, TaskRow, VoiceClipItem } from './types';
 import { NotesSection } from './components/NotesSection';
 
 function PinIcon({ size = 20 }: { size?: number }) {
@@ -316,7 +316,16 @@ export function App() {
   }
 
   async function handleDeleteNote(noteId: string) {
+    const target = notes.find((n) => n.id === noteId);
     setNotes((prev) => prev.filter((n) => n.id !== noteId));
+    if (target?.note_type === 'voice' && Array.isArray(target.items)) {
+      const storagePaths = (target.items as VoiceClipItem[])
+        .map((c) => c.storage_path)
+        .filter((p): p is string => Boolean(p));
+      if (storagePaths.length > 0) {
+        void supabase.storage.from('voice-notes').remove(storagePaths);
+      }
+    }
     const { error } = await supabase.from('notes').delete().eq('id', noteId);
     if (error) {
       setErrorMsg(error.message);
